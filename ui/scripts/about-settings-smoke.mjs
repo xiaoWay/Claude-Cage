@@ -10,6 +10,8 @@ for (const platform of ["darwin", "windows", "linux"]) {
   const remoteContext = { mode: "remote", connection_id: "remote-test", instance_id: "test-instance", client_platform: platform, server_platform: "linux", connection: { state: "connected" } };
   const nativeCalls = [];
   let checks = 0, pending, finish;
+  let updateChannel = "stable";
+  const channelWrites = [];
   let result = {
     build, source: { status: "available", commit: "b".repeat(40), aheadBy: 5 },
     release: { status: "available", version: "0.2.0-rc.1", prerelease: true }, checkedAt: new Date().toISOString(),
@@ -18,6 +20,14 @@ for (const platform of ["darwin", "windows", "linux"]) {
     clientContext: remoteContext,
     clientRequest: async (route, path) => {
       if (path === "/client/context") return route.fulfill({ json: remoteContext });
+      if (path === "/client/update-channel") {
+        if (route.request().method() === "POST") {
+          const payload = JSON.parse(route.request().postData() || "{}");
+          updateChannel = payload.channel === "beta" ? "beta" : "stable";
+          channelWrites.push(updateChannel);
+        }
+        return route.fulfill({ json: { channel: updateChannel } });
+      }
       if (path !== "/client/about") return route.fulfill({ json: {} });
       if (route.request().method() === "GET") return route.fulfill({ json: build });
       checks++;
@@ -33,6 +43,14 @@ for (const platform of ["darwin", "windows", "linux"]) {
     const about = page.getByRole("region", { name: "关于 Cage", exact: true });
     await about.getByText("0.1.7", { exact: true }).waitFor();
     await about.getByText("aaaaaaaaaaaa", { exact: true }).waitFor();
+    const betaSwitch = about.getByRole("switch", { name: "Beta 内测更新", exact: true });
+    assert.equal(await betaSwitch.isChecked(), false);
+    await betaSwitch.click();
+    await about.getByText("已开启 Beta 内测通道，应用更新将包含 main 主分支预发行版本。", { exact: true }).waitFor();
+    assert.equal(await betaSwitch.isChecked(), true);
+    await betaSwitch.click();
+    await about.getByText("已切换回正式版通道，仅接收正式发行版本。", { exact: true }).waitFor();
+    assert.deepEqual(channelWrites, ["beta", "stable"]);
     await about.getByText(/优先通过主机网络与系统代理/).waitFor();
     assert.equal(checks, 0, "opening About must not trigger an online check");
     assert.ok(await about.getByText(/包含未提交的修改/).isVisible());

@@ -3711,5 +3711,14 @@
   "设备已改名": "Appareil renommé",
   "这台设备在 Tailscale 中的名称已从 {0} 改为 {1}。如果你在 Tailscale 管理后台手动改过名称，以管理后台为准。": "Le nom de cet appareil dans Tailscale est passé de {0} à {1}. Si vous l'avez modifié manuellement dans la console d'administration Tailscale, le nom défini dans la console prévaut.",
   "新名称": "nouveau nom",
-  "知道了": "Compris"
+  "知道了": "Compris",
+  "Beta 内测更新": "Mises à jour Bêta",
+  "开启后接收基于 GitHub 主分支自动打包签名的 main 预发行版本；关闭后回到正式版通道，并在下次正式版发布时自动切换回正式版。": "Activez cette option pour recevoir des préversions signées de la branche main, compilées automatiquement depuis GitHub. Si vous la désactivez, vous reviendrez au canal stable lors de la prochaine version stable.",
+  "已开启 Beta 内测通道，应用更新将包含 main 主分支预发行版本。": "Canal Bêta activé : les mises à jour incluront les préversions de la branche main.",
+  "已切换回正式版通道，仅接收正式发行版本。": "Retour au canal stable : seules les versions stables seront proposées.",
+  "发现 Beta 内测新版本，可下载更新": "Nouvelle version Bêta disponible au téléchargement",
+  "读取更新通道": "Lecture du canal de mise à jour",
+  "保存更新通道": "Enregistrement du canal de mise à jour",
+  "请选择有效的更新通道。": "Veuillez sélectionner un canal de mise à jour valide.",
+  "无法保存更新通道，请重试。": "Impossible d’enregistrer le canal de mise à jour. Veuillez réessayer."
 }

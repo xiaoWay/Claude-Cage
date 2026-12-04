@@ -63,6 +63,11 @@ test('applies the four bump policies to stable and prerelease versions', () => {
     ['1.2.3', 'minor', '1.3.0'],
     ['1.2.3-alpha.9', 'major', '2.0.0'],
     ['1.2.3', 'major', '2.0.0'],
+    ['1.2.3', 'beta', '1.2.4-beta.1'],
+    ['1.2.3-alpha.9', 'beta', '1.2.3-beta.1'],
+    ['1.2.3-beta.2', 'beta', '1.2.3-beta.3'],
+    ['1.2.3-beta', 'beta', '1.2.3-beta.1'],
+    ['1.2.3-rc.1', 'beta', '1.2.4-beta.1'],
   ];
   for (const [current, bump, expected] of cases) assert.equal(nextVersion(current, bump), expected);
   assert.throws(() => nextVersion('1.2.3', 'build'), /Unsupported/);

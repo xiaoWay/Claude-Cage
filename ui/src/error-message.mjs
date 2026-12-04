@@ -17,6 +17,7 @@ export function localizeFailure(localize, template, ...values) {
 export function operationName(path = "", method = "GET") {
   const reading = method === "GET";
   if (path === "/client/about") return reading ? "读取软件版本" : "检测应用更新";
+  if (path === "/client/update-channel") return reading ? "读取更新通道" : "保存更新通道";
   if (path === "/client/notifications") return reading ? "读取通知设置" : "保存通知设置";
   if (path.startsWith("/api/mobile/cli")) return reading ? "读取会话消息" : "提交会话操作";
   if (path.startsWith("/api/mobile/browser")) return "连接电脑上的浏览器";

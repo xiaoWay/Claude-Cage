@@ -53,6 +53,9 @@ function CheckResult({ label, item, source, onError }) {
 export function AboutSettings() {
   const tr = useTranslation();
   const [build, setBuild] = useState(null);
+  const [channel, setChannel] = useState("stable");
+  const [channelSaving, setChannelSaving] = useState(false);
+  const [channelFeedback, setChannelFeedback] = useState("");
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -68,11 +71,47 @@ export function AboutSettings() {
   const request = useRef(null);
   useEffect(() => {
     const controller = new AbortController();
-    api("/client/about", undefined, undefined, {}, { signal: controller.signal })
-      .then(setBuild).catch(error => { if (!controller.signal.aborted) setError(error.message); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    Promise.allSettled([
+      api("/client/about", undefined, undefined, {}, { signal: controller.signal }),
+      api("/client/update-channel", undefined, undefined, {}, { signal: controller.signal }),
+    ]).then(([aboutResult, channelResult]) => {
+      if (controller.signal.aborted) return;
+      if (aboutResult.status === "fulfilled") {
+        setBuild(aboutResult.value);
+      } else {
+        setError(aboutResult.reason?.message || "");
+      }
+      if (channelResult.status === "fulfilled" && (channelResult.value?.channel === "beta" || channelResult.value?.channel === "stable")) {
+        setChannel(channelResult.value.channel);
+      }
+      setLoading(false);
+    });
     return () => { controller.abort(); request.current?.abort(); };
   }, []);
+  const toggleBetaChannel = async (enabled) => {
+    const nextChannel = enabled ? "beta" : "stable";
+    const previous = channel;
+    setChannel(nextChannel);
+    setChannelSaving(true);
+    setChannelFeedback("");
+    setError("");
+    try {
+      const saved = await api("/client/update-channel", { channel: nextChannel });
+      const effective = saved?.channel === "beta" ? "beta" : "stable";
+      setChannel(effective);
+      setChannelFeedback(
+        effective === "beta"
+          ? tr("已开启 Beta 内测通道，应用更新将包含 main 主分支预发行版本。")
+          : tr("已切换回正式版通道，仅接收正式发行版本。"),
+      );
+      window.dispatchEvent(new CustomEvent("cage-update-channel-changed", { detail: { channel: effective } }));
+    } catch (e) {
+      setChannel(previous);
+      setError(e.message || tr("无法保存更新通道，请重试。"));
+    } finally {
+      setChannelSaving(false);
+    }
+  };
   const check = async () => {
     if (request.current || retryAt > Date.now()) return;
     const controller = new AbortController();
@@ -94,6 +133,23 @@ export function AboutSettings() {
       <div><dt>{tr("构建提交")}</dt><dd>{build?.commit ? <code title={build.commit}>{build.commit.slice(0, 12)}</code> : loading ? tr("正在读取…") : tr("未记录")}</dd></div>
     </dl>
     {build?.modified && <p className="footnote">{tr("此构建包含未提交的修改，提交核对仅反映已记录的提交。")}</p>}
+    <div className="about-channel">
+      <label className="toggle-row">
+        <span>
+          <strong>{tr("Beta 内测更新")}</strong>
+          <small>{tr("开启后接收基于 GitHub 主分支自动打包签名的 main 预发行版本；关闭后回到正式版通道，并在下次正式版发布时自动切换回正式版。")}</small>
+        </span>
+        <input
+          role="switch"
+          type="checkbox"
+          aria-label={tr("Beta 内测更新")}
+          checked={channel === "beta"}
+          disabled={loading || channelSaving}
+          onChange={event => void toggleBetaChannel(event.target.checked)}
+        />
+      </label>
+      {channelFeedback && <p className="footnote" role="status">{channelFeedback}</p>}
+    </div>
     <div className="about-check-actions">
       <button className="secondary-button" onClick={check} disabled={busy || coolingDown}>
         {busy ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />}

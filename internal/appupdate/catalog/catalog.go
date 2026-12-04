@@ -13,6 +13,15 @@ import (
 const Repository = "Lee-xeo/Claude-Cage"
 const ReleasesURL = "https://api.github.com/repos/" + Repository + "/releases?per_page=100"
 
+const (
+	ChannelStable = "stable"
+	ChannelBeta   = "beta"
+)
+
+func ValidChannel(channel string) bool {
+	return channel == ChannelStable || channel == ChannelBeta
+}
+
 // Releases must stay below the limit of every published App that still updates
 // in place; scripts/prepare-release-assets.mjs enforces that smaller limit.
 const MaxArchive = 2 << 30
@@ -31,9 +40,10 @@ type Release struct {
 	Assets     []Asset `json:"assets"`
 }
 type Candidate struct {
-	Version   string `json:"version"`
-	Archive   Asset  `json:"archive"`
-	Checksums Asset  `json:"checksums"`
+	Version    string `json:"version"`
+	Prerelease bool   `json:"prerelease,omitempty"`
+	Archive    Asset  `json:"archive"`
+	Checksums  Asset  `json:"checksums"`
 }
 
 func archiveName(version, goos, goarch string) (string, error) {
@@ -55,6 +65,10 @@ func archiveName(version, goos, goarch string) (string, error) {
 }
 
 func Select(releases []Release, current, goos, goarch string) (*Candidate, error) {
+	return SelectForChannel(releases, current, goos, goarch, ChannelStable)
+}
+
+func SelectForChannel(releases []Release, current, goos, goarch, channel string) (*Candidate, error) {
 	if _, err := archiveName(current, goos, goarch); err != nil {
 		return nil, err
 	}
@@ -62,20 +76,21 @@ func Select(releases []Release, current, goos, goarch string) (*Candidate, error
 	if !semver.IsValid(currentTag) || semver.Canonical(currentTag) != currentTag {
 		return nil, errors.New("当前应用版本无效，无法安全比较更新")
 	}
+	allowPrerelease := channel == ChannelBeta || semver.Prerelease(currentTag) != ""
 	var best *Candidate
 	for _, r := range releases {
 		if r.Draft || !strings.HasPrefix(r.Tag, "v") || !semver.IsValid(r.Tag) || semver.Canonical(r.Tag) != r.Tag || semver.Compare(r.Tag, currentTag) <= 0 {
 			continue
 		}
 		pre := r.Prerelease || semver.Prerelease(r.Tag) != ""
-		if semver.Prerelease(currentTag) == "" && pre {
+		if !allowPrerelease && pre {
 			continue
 		}
 		v := strings.TrimPrefix(r.Tag, "v")
 		if best != nil && semver.Compare(r.Tag, "v"+best.Version) <= 0 {
 			continue
 		}
-		c := Candidate{Version: v}
+		c := Candidate{Version: v, Prerelease: pre}
 		name, _ := archiveName(v, goos, goarch)
 		for _, a := range r.Assets {
 			if a.State != "uploaded" {

@@ -47,3 +47,38 @@ func TestAboutUsesLocalBuildAndAuthenticatedUpdateEgress(t *testing.T) {
 		t.Fatal("credentials leaked")
 	}
 }
+
+func TestAboutUpdateChannelPersistsLocallyEvenOnRemoteHost(t *testing.T) {
+	s := testServer(t)
+	s.remote = newRemoteGateway(s.profile)
+	s.remote.setRemote(true)
+	t.Cleanup(s.remote.close)
+	localProfile := t.TempDir()
+	s.appUpdateConfigPath = filepath.Join(localProfile, "config.json")
+
+	if got := request(s, "GET", "/api/client/update-channel", "", "", false).Code; got != 401 {
+		t.Fatalf("unauthenticated: %d", got)
+	}
+	if got := request(s, "POST", "/api/client/update-channel", "https://untrusted.example", `{"channel":"beta"}`, true).Code; got != 403 {
+		t.Fatalf("origin: %d", got)
+	}
+	w := request(s, "GET", "/api/client/update-channel", "", "", true)
+	var pref appupdate.ChannelPreference
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &pref) != nil || pref.Channel != appupdate.ChannelStable {
+		t.Fatalf("initial %d %s", w.Code, w.Body.String())
+	}
+	if got := request(s, "POST", "/api/client/update-channel", s.origin, `{"channel":"nightly"}`, true).Code; got != 400 {
+		t.Fatalf("invalid channel: %d", got)
+	}
+	w = request(s, "POST", "/api/client/update-channel", s.origin, `{"channel":"beta"}`, true)
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &pref) != nil || pref.Channel != appupdate.ChannelBeta {
+		t.Fatalf("save beta %d %s", w.Code, w.Body.String())
+	}
+	if got := appupdate.LoadChannel(localProfile); got != appupdate.ChannelBeta {
+		t.Fatalf("persisted local channel = %q, want beta", got)
+	}
+	w = request(s, "GET", "/api/client/update-channel", "", "", true)
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &pref) != nil || pref.Channel != appupdate.ChannelBeta {
+		t.Fatalf("reload %d %s", w.Code, w.Body.String())
+	}
+}

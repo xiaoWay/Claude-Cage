@@ -3,6 +3,8 @@
 .about-build dt { min-width: 6em; color: var(--muted); }
 .about-build dd { margin: 0; color: var(--strong); overflow-wrap: anywhere; }
 .about-settings code { user-select: text; }
+.about-channel { margin-top: 20px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.about-channel .toggle-row { margin: 0; }
 .about-check-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 24px; }
 .about-results { margin-top: 28px; }
 .about-result { padding: 20px 0; border-top: 1px solid var(--line); }

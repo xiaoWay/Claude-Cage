@@ -3711,5 +3711,14 @@
   "设备已改名": "Magaca qalabka waa la beddelay",
   "这台设备在 Tailscale 中的名称已从 {0} 改为 {1}。如果你在 Tailscale 管理后台手动改过名称，以管理后台为准。": "Magaca qalabkan ee Tailscale waxaa laga beddelay {0} loona beddelay {1}. Haddii aad gacanta kaga beddeshay xaruunta maamulka Tailscale, magaca halkaas ku yaalla ayaa shaqaynaya.",
   "新名称": "magac cusub",
-  "知道了": "Waan fahmay"
+  "知道了": "Waan fahmay",
+  "Beta 内测更新": "Cusboonaysiinta Beta",
+  "开启后接收基于 GitHub 主分支自动打包签名的 main 预发行版本；关闭后回到正式版通道，并在下次正式版发布时自动切换回正式版。": "Marka la shido, waxaad heli doontaa noocyada horudhaca ah ee saxiixan oo si toos ah looga dhisay laanta main ee GitHub. Marka la damiyo, waxaad ku noqon doontaa kanaalka rasmiga ah marka la sii daayo nooca xiga ee deggan.",
+  "已开启 Beta 内测通道，应用更新将包含 main 主分支预发行版本。": "Kanaalka Beta waa la shiday; cusboonaysiinta waxaa ku jiri doona noocyada horudhaca ah ee laanta main.",
+  "已切换回正式版通道，仅接收正式发行版本。": "Waxaa lagu noqday kanaalka rasmiga ah; kaliya noocyada deggan ayaa la heli doonaa.",
+  "发现 Beta 内测新版本，可下载更新": "Nooc cusub oo Beta ah ayaa diyaar u ah soo dejin",
+  "读取更新通道": "Akhrinta kanaalka cusboonaysiinta",
+  "保存更新通道": "Kaydinta kanaalka cusboonaysiinta",
+  "请选择有效的更新通道。": "Fadlan dooro kanaal cusboonaysiin oo sax ah.",
+  "无法保存更新通道，请重试。": "Waa la kaydin waayay kanaalka cusboonaysiinta, fadlan mar kale isku day."
 }

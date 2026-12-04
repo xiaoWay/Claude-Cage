@@ -3711,5 +3711,14 @@
   "设备已改名": "Dispositivo renombrado",
   "这台设备在 Tailscale 中的名称已从 {0} 改为 {1}。如果你在 Tailscale 管理后台手动改过名称，以管理后台为准。": "El nombre de este dispositivo en Tailscale cambió de {0} a {1}. Si lo cambiaste manualmente en la consola de administración de Tailscale, prevalece el nombre de la consola.",
   "新名称": "nuevo nombre",
-  "知道了": "Entendido"
+  "知道了": "Entendido",
+  "Beta 内测更新": "Actualizaciones Beta",
+  "开启后接收基于 GitHub 主分支自动打包签名的 main 预发行版本；关闭后回到正式版通道，并在下次正式版发布时自动切换回正式版。": "Actívalo para recibir compilaciones preliminares firmadas de la rama main creadas automáticamente desde GitHub. Al desactivarlo, volverás al canal estable en el próximo lanzamiento estable.",
+  "已开启 Beta 内测通道，应用更新将包含 main 主分支预发行版本。": "Canal Beta activado: las actualizaciones incluirán versiones preliminares de la rama main.",
+  "已切换回正式版通道，仅接收正式发行版本。": "Cambiado al canal estable: solo se recibirán versiones estables.",
+  "发现 Beta 内测新版本，可下载更新": "Nueva versión Beta disponible para descargar",
+  "读取更新通道": "Lectura del canal de actualización",
+  "保存更新通道": "Guardado del canal de actualización",
+  "请选择有效的更新通道。": "Selecciona un canal de actualización válido.",
+  "无法保存更新通道，请重试。": "No se pudo guardar el canal de actualización. Inténtalo de nuevo."
 }

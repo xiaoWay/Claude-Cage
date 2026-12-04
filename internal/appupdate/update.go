@@ -51,6 +51,7 @@ type candidate = catalog.Candidate
 // ArchivePath is returned only to the native launcher, never as a download URL.
 type State struct {
 	Phase          string `json:"phase"`
+	Channel        string `json:"channel,omitempty"`
 	CurrentVersion string `json:"currentVersion"`
 	LatestVersion  string `json:"latestVersion,omitempty"`
 	ReceivedBytes  int64  `json:"receivedBytes,omitempty"`
@@ -68,16 +69,19 @@ type State struct {
 func Check(ctx context.Context, configPath string) (State, error) {
 	client := updateClient(configPath)
 	defer client.CloseIdleConnections()
-	state, selected, err := checkRelease(ctx, client)
+	state, selected, err := checkRelease(ctx, client, LoadChannel(filepath.Dir(configPath)))
 	state.selected = selected
 	return state, err
 }
 
-func checkRelease(ctx context.Context, client *http.Client) (State, *candidate, error) {
+func checkRelease(ctx context.Context, client *http.Client, channel string) (State, *candidate, error) {
+	if !ValidChannel(channel) {
+		channel = ChannelStable
+	}
 	metadata, cancel := context.WithTimeout(ctx, metadataTimeout)
 	defer cancel()
-	state := State{CurrentVersion: version.Version}
-	release, err := findRelease(metadata, client, version.Version)
+	state := State{CurrentVersion: version.Version, Channel: channel}
+	release, err := findReleaseForChannel(metadata, client, version.Version, channel)
 	if err != nil {
 		state.fail(err)
 		return state, nil, err
@@ -85,7 +89,11 @@ func checkRelease(ctx context.Context, client *http.Client) (State, *candidate, 
 	if release == nil {
 		state.Phase, state.Message = "current", "已是当前更新通道的最新版本"
 	} else {
-		state.Phase, state.LatestVersion, state.Message = "available", release.Version, "发现新版本，可下载更新"
+		msg := "发现新版本，可下载更新"
+		if release.Prerelease {
+			msg = "发现 Beta 内测新版本，可下载更新"
+		}
+		state.Phase, state.LatestVersion, state.Message = "available", release.Version, msg
 	}
 	return state, release, nil
 }
@@ -119,11 +127,13 @@ func Run(configPath string, args []string, output io.Writer) int {
 	defer cancel()
 	client := updateClient(configPath)
 	defer client.CloseIdleConnections()
+	channel := LoadChannel(filepath.Dir(configPath))
+	state.Channel = channel
 	state.Phase, state.Message = "checking", "正在检查更新"
 	emit()
 	var c *candidate
 	var err error
-	state, c, err = checkRelease(ctx, client)
+	state, c, err = checkRelease(ctx, client, channel)
 	if err != nil {
 		return fail(err)
 	}
@@ -305,6 +315,10 @@ func limitedBody(resp *http.Response, limit int64) ([]byte, error) {
 }
 
 func findRelease(ctx context.Context, client *http.Client, current string) (*candidate, error) {
+	return findReleaseForChannel(ctx, client, current, ChannelStable)
+}
+
+func findReleaseForChannel(ctx context.Context, client *http.Client, current, channel string) (*candidate, error) {
 	resp, err := request(ctx, client, releasesURL)
 	if err != nil {
 		return nil, err
@@ -317,7 +331,7 @@ func findRelease(ctx context.Context, client *http.Client, current string) (*can
 	if json.Unmarshal(b, &releases) != nil {
 		return nil, errors.New("更新源返回了无效的版本信息")
 	}
-	return catalog.Select(releases, current, runtime.GOOS, runtime.GOARCH)
+	return catalog.SelectForChannel(releases, current, runtime.GOOS, runtime.GOARCH, channel)
 }
 
 func releaseDigest(ctx context.Context, client *http.Client, c candidate) (string, error) {

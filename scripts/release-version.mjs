@@ -9,7 +9,7 @@ export { compareVersions, parseVersion };
 
 export function nextVersion(current, bump, existingTags = []) {
   parseVersion(current);
-  if (!['prerelease', 'patch', 'minor', 'major'].includes(bump)) throw new Error(`Unsupported version bump: ${bump}`);
+  if (!['prerelease', 'beta', 'patch', 'minor', 'major'].includes(bump)) throw new Error(`Unsupported version bump: ${bump}`);
   if (!Array.isArray(existingTags)) throw new TypeError('existingTags must be an array');
   let highest = current;
   for (const tag of existingTags) {
@@ -30,6 +30,23 @@ export function nextVersion(current, bump, existingTags = []) {
   } else if (bump === 'patch') {
     if (!prerelease.length) patch++;
     prerelease = [];
+  } else if (bump === 'beta') {
+    if (!prerelease.length) {
+      patch++;
+      prerelease = ['beta', '1'];
+    } else if (prerelease[0] === 'beta') {
+      const last = prerelease.length - 1;
+      if (prerelease.length >= 2 && /^[0-9]+$/.test(prerelease[last])) {
+        prerelease[last] = String(BigInt(prerelease[last]) + 1n);
+      } else {
+        prerelease.push('1');
+      }
+    } else if (prerelease[0] < 'beta' && !/^[0-9]+$/.test(prerelease[0])) {
+      prerelease = ['beta', '1'];
+    } else {
+      patch++;
+      prerelease = ['beta', '1'];
+    }
   } else if (!prerelease.length) {
     patch++;
     prerelease = ['alpha', '1'];

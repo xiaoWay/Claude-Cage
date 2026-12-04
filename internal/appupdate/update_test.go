@@ -35,6 +35,58 @@ func TestReleaseSelectionPreservesChannelsAndNumericPrereleases(t *testing.T) {
 		t.Fatalf("downgrade: %#v %v", c, err)
 	}
 }
+
+func TestBetaChannelSelectsPrereleasesFromStableAndGraduatesToStable(t *testing.T) {
+	rs := []release{
+		fixtureRelease("0.2.5", false),
+		fixtureRelease("0.2.6-beta.1", true),
+		fixtureRelease("0.2.6-beta.2", true),
+	}
+	// Stable channel ignores prereleases when current build is stable.
+	if c, err := catalog.SelectForChannel(rs, "0.2.5", "darwin", "arm64", ChannelStable); err != nil || c != nil {
+		t.Fatalf("stable channel should skip beta: %#v %v", c, err)
+	}
+	// Beta channel upgrades a stable install directly to the newest beta prerelease.
+	c, err := catalog.SelectForChannel(rs, "0.2.5", "darwin", "arm64", ChannelBeta)
+	if err != nil || c == nil || c.Version != "0.2.6-beta.2" || !c.Prerelease {
+		t.Fatalf("beta channel from stable: %#v %v", c, err)
+	}
+	// Beta channel never downgrades.
+	if c, err := catalog.SelectForChannel(rs, "0.2.6-beta.2", "darwin", "arm64", ChannelBeta); err != nil || c != nil {
+		t.Fatalf("beta same version: %#v %v", c, err)
+	}
+	// Once 0.2.6 stable ships, both channels graduate to 0.2.6 (SemVer 0.2.6 > 0.2.6-beta.2).
+	rs = append(rs, fixtureRelease("0.2.6", false))
+	c, err = catalog.SelectForChannel(rs, "0.2.6-beta.2", "darwin", "arm64", ChannelStable)
+	if err != nil || c == nil || c.Version != "0.2.6" || c.Prerelease {
+		t.Fatalf("graduate to stable: %#v %v", c, err)
+	}
+}
+
+func TestChannelPreferencePersistenceAndValidation(t *testing.T) {
+	dir := t.TempDir()
+	if got := LoadChannel(dir); got != ChannelStable {
+		t.Fatalf("default channel = %q, want %q", got, ChannelStable)
+	}
+	if err := SaveChannel(dir, "nightly"); err == nil {
+		t.Fatal("expected invalid channel to be rejected")
+	}
+	if err := SaveChannel(dir, ChannelBeta); err != nil {
+		t.Fatalf("SaveChannel beta: %v", err)
+	}
+	if got := LoadChannel(dir); got != ChannelBeta {
+		t.Fatalf("loaded channel = %q, want %q", got, ChannelBeta)
+	}
+	if err := host.CheckPrivateFile(filepath.Join(dir, ChannelPreferenceFile)); err != nil {
+		t.Fatalf("channel preference file must be private: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ChannelPreferenceFile), []byte("{invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadChannel(dir); got != ChannelStable {
+		t.Fatalf("corrupt channel file = %q, want fallback %q", got, ChannelStable)
+	}
+}
 // An Intel Mac takes only the amd64 package; a release that published no
 // Intel package is skipped rather than offering the Apple Silicon one.
 func TestIntelMacSelectsOnlyItsOwnPackage(t *testing.T) {

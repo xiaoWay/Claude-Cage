@@ -59,6 +59,13 @@ export function useAppUpdates() {
     const receive = event => {
       if (event.detail?.phase) setState(event.detail);
     };
+    const onChannelChanged = () => {
+      const phase = current.current.phase;
+      if (["idle", "current", "failed", "waiting", "available", "manual"].includes(phase)) {
+        lastCheck.current = 0;
+        void run("check");
+      }
+    };
     const check = () => {
       if (document.visibilityState === "hidden" || window.cageWindowVisible === false) return;
       const phase = current.current.phase;
@@ -68,6 +75,7 @@ export function useAppUpdates() {
       if (["idle", "current", "failed", "waiting", "available", "manual"].includes(phase) && Date.now() >= deadline) void run("check");
     };
     window.addEventListener("cage-app-update", receive);
+    window.addEventListener("cage-update-channel-changed", onChannelChanged);
     window.addEventListener("focus", check);
     window.addEventListener("cage-window-visibility", check);
     document.addEventListener("visibilitychange", check);
@@ -87,6 +95,7 @@ export function useAppUpdates() {
       live = false;
       clearInterval(timer);
       window.removeEventListener("cage-app-update", receive);
+      window.removeEventListener("cage-update-channel-changed", onChannelChanged);
       window.removeEventListener("focus", check);
       window.removeEventListener("cage-window-visibility", check);
       document.removeEventListener("visibilitychange", check);

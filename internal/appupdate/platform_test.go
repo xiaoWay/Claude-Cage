@@ -39,3 +39,32 @@ func TestPlatformReleaseNeverInstallsAnotherPlatform(t *testing.T) {
 		t.Fatal("unsupported architecture appeared up to date")
 	}
 }
+
+func TestBetaChannelAppliesAcrossMacWindowsLinux(t *testing.T) {
+	v := "0.2.6-beta.1"
+	r := fixtureRelease(v, true)
+	add := func(name string) {
+		a := r.Assets[0]
+		a.Name = name
+		a.URL = "https://github.com/" + repository + "/releases/download/v" + v + "/" + name
+		r.Assets = append(r.Assets, a)
+	}
+	add("Cage-" + v + "-macos-amd64.dmg")
+	add("Cage-" + v + "-windows-amd64-setup.exe")
+	add("Cage-" + v + "-linux-amd64.deb")
+
+	for _, tc := range []struct{ os, arch, name string }{
+		{"darwin", "arm64", "Cage-" + v + "-macos-arm64.dmg"},
+		{"darwin", "amd64", "Cage-" + v + "-macos-amd64.dmg"},
+		{"windows", "amd64", "Cage-" + v + "-windows-amd64-setup.exe"},
+		{"linux", "amd64", "Cage-" + v + "-linux-amd64.deb"},
+	} {
+		if c, err := catalog.SelectForChannel([]release{r}, "0.2.5", tc.os, tc.arch, ChannelStable); err != nil || c != nil {
+			t.Fatalf("%s/%s stable should skip beta: %#v %v", tc.os, tc.arch, c, err)
+		}
+		c, err := catalog.SelectForChannel([]release{r}, "0.2.5", tc.os, tc.arch, ChannelBeta)
+		if err != nil || c == nil || c.Version != v || !c.Prerelease || c.Archive.Name != tc.name {
+			t.Fatalf("%s/%s beta selected %#v: %v", tc.os, tc.arch, c, err)
+		}
+	}
+}
