@@ -3720,5 +3720,19 @@
   "读取更新通道": "Lectura del canal de actualización",
   "保存更新通道": "Guardado del canal de actualización",
   "请选择有效的更新通道。": "Selecciona un canal de actualización válido.",
-  "无法保存更新通道，请重试。": "No se pudo guardar el canal de actualización. Inténtalo de nuevo."
+  "无法保存更新通道，请重试。": "No se pudo guardar el canal de actualización. Inténtalo de nuevo.",
+  "启动源码打包升级失败，请重试。": "No se pudo iniciar la compilación desde el código fuente. Inténtalo de nuevo.",
+  "取消源码打包失败，请重试。": "No se pudo cancelar la compilación. Inténtalo de nuevo.",
+  "应用源码打包更新失败，请重试。": "No se pudo aplicar la actualización compilada. Inténtalo de nuevo.",
+  "正在同步并打包…": "Sincronizando y empaquetando…",
+  "取消打包": "Cancelar compilación",
+  "替换 Cage 程序并重启": "Reemplazar Cage y reiniciar",
+  "安装独立 Beta 副本并打开": "Instalar copia Beta independiente y abrir",
+  "重新拉取并打包": "Volver a sincronizar y compilar",
+  "同步 main 源码并打包升级": "Sincronizar main y compilar actualización",
+  "仅升级 Cage 程序本体，不会修改用户配置文件、设置、插件与虚拟机数据。": "Solo actualiza la aplicación Cage; no modifica archivos de configuración, ajustes, complementos ni datos de máquinas virtuales.",
+  "查看打包日志": "Ver registro de compilación",
+  "立即下载并更新": "Descargar y actualizar ahora",
+  "读取源码打包状态": "Lectura del estado de compilación",
+  "执行源码打包升级": "Compilación y actualización desde el código"
 }

@@ -3720,5 +3720,19 @@
   "读取更新通道": "Akhrinta kanaalka cusboonaysiinta",
   "保存更新通道": "Kaydinta kanaalka cusboonaysiinta",
   "请选择有效的更新通道。": "Fadlan dooro kanaal cusboonaysiin oo sax ah.",
-  "无法保存更新通道，请重试。": "Waa la kaydin waayay kanaalka cusboonaysiinta, fadlan mar kale isku day."
+  "无法保存更新通道，请重试。": "Waa la kaydin waayay kanaalka cusboonaysiinta, fadlan mar kale isku day.",
+  "启动源码打包升级失败，请重试。": "Waa la bilaabi waayay dhisidda cusboonaysiinta koodhka, fadlan mar kale isku day.",
+  "取消源码打包失败，请重试。": "Waa la joojin waayay dhisidda koodhka, fadlan mar kale isku day.",
+  "应用源码打包更新失败，请重试。": "Waa la dabbaqi waayay cusboonaysiinta la dhisay, fadlan mar kale isku day.",
+  "正在同步并打包…": "Waa la waafajinayaa oo la dhisayaa…",
+  "取消打包": "Jooji dhisidda",
+  "替换 Cage 程序并重启": "Beddel barnaamijka Cage oo dib u bilow",
+  "安装独立 Beta 副本并打开": "Ku rakib nuqul Beta ah oo madax-bannaan oo fur",
+  "重新拉取并打包": "Dib u soo qaado oo dhis",
+  "同步 main 源码并打包升级": "Waafaji koodhka main oo dhis cusboonaysiin",
+  "仅升级 Cage 程序本体，不会修改用户配置文件、设置、插件与虚拟机数据。": "Waxaa la cusboonaysiiyaa barnaamijka Cage oo keliya; lama taabanayo faylasha qaabeynta, dejinta, plugins-ka iyo xogta VM.",
+  "查看打包日志": "Eeg diiwaanka dhisidda",
+  "立即下载并更新": "Soo deji oo cusboonaysii hadda",
+  "读取源码打包状态": "Akhrinta xaaladda dhisidda koodhka",
+  "执行源码打包升级": "Fulin dhisidda cusboonaysiinta koodhka"
 }

@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ExternalLink, LoaderCircle, RefreshCw } from "lucide-react";
+import { ArrowDownToLine, ExternalLink, Hammer, LoaderCircle, RefreshCw, X } from "lucide-react";
 import { api, native, nativeAvailable } from "./api";
 import "./about-settings.css";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 
 const repository = "https://github.com/Lee-xeo/Claude-Cage";
+const activeSourcePhases = new Set(["checking", "syncing", "building", "applying"]);
+const activeAppUpdatePhases = new Set(["checking", "downloading", "downloaded", "verifying", "installing"]);
 const sourceMessages = {
   current: "已与主分支同步",
   available: "主分支有新提交",
@@ -31,7 +33,7 @@ function RepositoryLink({ kind, onError, children }) {
   }}>{children}<ExternalLink size={13} aria-hidden="true" /></a>;
 }
 
-function CheckResult({ label, item, source, onError }) {
+function CheckResult({ label, item, source, onError, children }) {
   const tr = useTranslation();
   return <section className="about-result" aria-label={tr(label)}>
     <h4>{tr(label)}</h4>
@@ -47,15 +49,18 @@ function CheckResult({ label, item, source, onError }) {
       {!source && item.version && <p className="about-result-detail">{item.version} · {item.prerelease ? tr("预发行版") : tr("正式版")}</p>}
       <RepositoryLink kind={source ? "source" : "releases"} onError={onError}>{source ? tr("查看源码提交") : tr("查看发行说明与下载")}</RepositoryLink>
     </>}
+    {children}
   </section>;
 }
 
-export function AboutSettings() {
+export function AboutSettings({ appUpdates = null }) {
   const tr = useTranslation();
   const [build, setBuild] = useState(null);
   const [channel, setChannel] = useState("stable");
   const [channelSaving, setChannelSaving] = useState(false);
   const [channelFeedback, setChannelFeedback] = useState("");
+  const [sourceUpdate, setSourceUpdate] = useState({ phase: "idle" });
+  const [sourceActionBusy, setSourceActionBusy] = useState(false);
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -63,6 +68,7 @@ export function AboutSettings() {
   const [clock, setClock] = useState(Date.now);
   const retryAt = Math.max(Date.parse(result?.source?.retryAt || "") || 0, Date.parse(result?.release?.retryAt || "") || 0);
   const coolingDown = retryAt > clock;
+  const sourceRunning = activeSourcePhases.has(sourceUpdate?.phase);
   useEffect(() => {
     if (!coolingDown) return;
     const timer = setTimeout(() => setClock(Date.now()), Math.min(60000, retryAt - Date.now()));
@@ -74,7 +80,8 @@ export function AboutSettings() {
     Promise.allSettled([
       api("/client/about", undefined, undefined, {}, { signal: controller.signal }),
       api("/client/update-channel", undefined, undefined, {}, { signal: controller.signal }),
-    ]).then(([aboutResult, channelResult]) => {
+      api("/client/source-update", undefined, undefined, {}, { signal: controller.signal }),
+    ]).then(([aboutResult, channelResult, sourceResult]) => {
       if (controller.signal.aborted) return;
       if (aboutResult.status === "fulfilled") {
         setBuild(aboutResult.value);
@@ -84,10 +91,64 @@ export function AboutSettings() {
       if (channelResult.status === "fulfilled" && (channelResult.value?.channel === "beta" || channelResult.value?.channel === "stable")) {
         setChannel(channelResult.value.channel);
       }
+      if (sourceResult.status === "fulfilled" && sourceResult.value?.phase) {
+        setSourceUpdate(sourceResult.value);
+      }
       setLoading(false);
     });
     return () => { controller.abort(); request.current?.abort(); };
   }, []);
+  useEffect(() => {
+    if (!sourceRunning) return;
+    let active = true;
+    const timer = setInterval(async () => {
+      try {
+        const next = await api("/client/source-update");
+        if (active && next?.phase) setSourceUpdate(next);
+      } catch {
+        // Transient disconnect while applying or restarting is expected.
+      }
+    }, 1500);
+    return () => { active = false; clearInterval(timer); };
+  }, [sourceRunning]);
+  const startSourceBuild = async () => {
+    if (sourceRunning || sourceActionBusy) return;
+    setSourceActionBusy(true);
+    setError("");
+    try {
+      const next = await api("/client/source-update", {});
+      if (next?.phase) setSourceUpdate(next);
+    } catch (e) {
+      setError(e.message || tr("启动源码打包升级失败，请重试。"));
+    } finally {
+      setSourceActionBusy(false);
+    }
+  };
+  const cancelSourceBuild = async () => {
+    if (sourceActionBusy) return;
+    setSourceActionBusy(true);
+    try {
+      const next = await api("/client/source-update/cancel", {});
+      if (next?.phase) setSourceUpdate(next);
+    } catch (e) {
+      setError(e.message || tr("取消源码打包失败，请重试。"));
+    } finally {
+      setSourceActionBusy(false);
+    }
+  };
+  const applySourceBuild = async () => {
+    if (sourceActionBusy || sourceUpdate?.phase !== "ready") return;
+    setSourceActionBusy(true);
+    setError("");
+    try {
+      const next = await api("/client/source-update/apply", {});
+      if (next?.phase) setSourceUpdate(next);
+    } catch (e) {
+      setError(e.message || tr("应用源码打包更新失败，请重试。"));
+    } finally {
+      setSourceActionBusy(false);
+    }
+  };
   const toggleBetaChannel = async (enabled) => {
     const nextChannel = enabled ? "beta" : "stable";
     const previous = channel;
@@ -120,12 +181,27 @@ export function AboutSettings() {
     try {
       const next = await api("/client/about", {}, undefined, {}, { signal: controller.signal });
       setBuild(next.build); setResult(next); setClock(Date.now());
+      if (appUpdates?.available && !activeAppUpdatePhases.has(appUpdates.state?.phase)) {
+        void appUpdates.run("check");
+      }
     } catch (error) { if (!controller.signal.aborted) setError(error.message); }
     finally {
       request.current = null;
       if (!controller.signal.aborted) setBusy(false);
     }
   };
+  const showSourceUpgradeControls = channel === "beta" && (
+    result?.source?.status === "available" ||
+    result?.source?.status === "diverged" ||
+    sourceUpdate?.phase !== "idle"
+  );
+  const appState = appUpdates?.state;
+  const appUpdateBusy = activeAppUpdatePhases.has(appState?.phase);
+  const canInstallPublished = Boolean(
+    appUpdates?.available &&
+    appState?.latestVersion &&
+    ["available", "ready", "failed", ...activeAppUpdatePhases].includes(appState?.phase)
+  );
   return <section className="about-settings" aria-label={tr("关于 Cage")}>
     <div className="section-title"><h3>{tr("关于")}</h3><p>{tr("Cage 的版本与更新信息")}</p></div>
     <dl className="about-build">
@@ -160,9 +236,51 @@ export function AboutSettings() {
     <p className="footnote">{tr("优先通过主机网络与系统代理检查主分支提交和最新发行版，包含预发行版；主机连接失败时尝试 Cage 所选代理。检查后可前往发布页下载。")}</p>
     {busy && <p role="status">{tr("正在核对源码提交与发行版…")}</p>}
     {error && <p className="error-message" role="alert">{localizeBackendMessage(error, tr)}</p>}
-    <div className="about-results" aria-live="polite" aria-busy={busy}>
-      <CheckResult label={tr("源码更新")} item={result?.source} source onError={setError} />
-      <CheckResult label={tr("发行版更新（含预发行）")} item={result?.release} onError={setError} />
+    <div className="about-results" aria-live="polite" aria-busy={busy || sourceRunning}>
+      <CheckResult label={tr("源码更新")} item={result?.source} source onError={setError}>
+        {showSourceUpgradeControls && <div className="about-source-upgrade">
+          <div className="about-upgrade-actions">
+            {sourceRunning ? <>
+              <button type="button" className="secondary-button" disabled>
+                <LoaderCircle size={15} className="spin" />
+                {tr("正在同步并打包…")}
+              </button>
+              {sourceUpdate.phase !== "applying" && <button type="button" className="secondary-button" onClick={cancelSourceBuild} disabled={sourceActionBusy}>
+                <X size={15} />
+                {tr("取消打包")}
+              </button>}
+            </> : sourceUpdate.phase === "ready" ? <>
+              {sourceUpdate.platform !== "linux" && <button type="button" className="primary-button" onClick={applySourceBuild} disabled={sourceActionBusy}>
+                <ArrowDownToLine size={15} />
+                {sourceUpdate.inPlace ? tr("替换 Cage 程序并重启") : tr("安装独立 Beta 副本并打开")}
+              </button>}
+              <button type="button" className="secondary-button" onClick={startSourceBuild} disabled={sourceActionBusy}>
+                <Hammer size={15} />
+                {tr("重新拉取并打包")}
+              </button>
+            </> : <button type="button" className="primary-button" onClick={startSourceBuild} disabled={sourceActionBusy}>
+              <Hammer size={15} />
+              {tr("同步 main 源码并打包升级")}
+            </button>}
+          </div>
+          <p className="footnote">{tr("仅升级 Cage 程序本体，不会修改用户配置文件、设置、插件与虚拟机数据。")}</p>
+          {sourceUpdate.message && <p className="footnote" role="status">{sourceUpdate.message}</p>}
+          {sourceUpdate.error && <p className="error-message" role="alert">{sourceUpdate.error}</p>}
+          {sourceUpdate.installCommand && <p className="about-result-detail"><code>{sourceUpdate.installCommand}</code></p>}
+          {sourceUpdate.logs?.length > 0 && <details className="about-source-logs">
+            <summary>{tr("查看打包日志")}</summary>
+            <pre>{sourceUpdate.logs.join("\n")}</pre>
+          </details>}
+        </div>}
+      </CheckResult>
+      <CheckResult label={tr("发行版更新（含预发行）")} item={result?.release} onError={setError}>
+        {canInstallPublished && <div className="about-upgrade-actions">
+          <button type="button" className="primary-button" disabled={appUpdateBusy || appUpdates?.coolingDown} onClick={() => void appUpdates.run("install")}>
+            {appUpdateBusy ? <LoaderCircle size={15} className="spin" /> : <ArrowDownToLine size={15} />}
+            {appState.phase === "ready" ? tr("安装已下载的更新") : appUpdateBusy ? tr("正在准备更新") : tr("立即下载并更新")}
+          </button>
+        </div>}
+      </CheckResult>
     </div>
   </section>;
 }

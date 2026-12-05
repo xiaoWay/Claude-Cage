@@ -111,6 +111,7 @@ export function SettingsPanel({
   current,
   status,
   workspace = "",
+  appUpdates = null,
   onClose,
   onSaved,
   onConfirm,
@@ -332,7 +333,7 @@ export function SettingsPanel({
         <div className={section === "archived-sessions" ? "settings-content settings-content--archives" : "settings-content"} ref={contentRef}>
           {section === "appearance" && <AppearanceSettings />}
           {section === "notifications" && <NotificationSettings />}
-          {section === "about" && <AboutSettings />}
+          {section === "about" && <AboutSettings appUpdates={appUpdates} />}
           {section === "archived-sessions" && <ArchivedSessions ready={status.ready && !busy} />}
           {section === "vault" && <PasswordVaultSettings onConfirm={onConfirm} onDirty={setAccountDirty} />}
           {section === "account" && <AccountSettings busy={busy} onDirty={setAccountDirty} onConfirm={onConfirm} />}

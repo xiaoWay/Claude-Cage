@@ -27,6 +27,13 @@ func (s *Server) appAbout(w http.ResponseWriter, r *http.Request) {
 	jsonReply(w, appupdate.CheckAbout(r.Context(), path))
 }
 
+func (s *Server) localUpdateConfigPath() string {
+	if s.appUpdateConfigPath != "" {
+		return s.appUpdateConfigPath
+	}
+	return s.configPath
+}
+
 func (s *Server) appUpdateChannel(w http.ResponseWriter, r *http.Request) {
 	profile := s.localUpdateProfileDir()
 	if r.Method == http.MethodPost {
@@ -46,4 +53,40 @@ func (s *Server) appUpdateChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jsonReply(w, appupdate.ChannelPreference{Channel: appupdate.LoadChannel(profile)})
+}
+
+func (s *Server) sourceUpdateManager() *appupdate.SourceUpdater {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sourceUpdater == nil {
+		s.sourceUpdater = appupdate.NewSourceUpdater()
+	}
+	return s.sourceUpdater
+}
+
+func (s *Server) appSourceUpdate(w http.ResponseWriter, r *http.Request) {
+	mgr := s.sourceUpdateManager()
+	if r.Method == http.MethodPost {
+		status, err := mgr.Start(s.localUpdateConfigPath())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		jsonReply(w, status)
+		return
+	}
+	jsonReply(w, mgr.Status())
+}
+
+func (s *Server) appSourceUpdateCancel(w http.ResponseWriter, r *http.Request) {
+	jsonReply(w, s.sourceUpdateManager().Cancel())
+}
+
+func (s *Server) appSourceUpdateApply(w http.ResponseWriter, r *http.Request) {
+	status, err := s.sourceUpdateManager().Apply()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	jsonReply(w, status)
 }

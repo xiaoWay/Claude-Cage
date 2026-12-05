@@ -2703,6 +2703,7 @@ function App() {
           status={status}
           workspace={workspace}
           initialSection={settingsSection}
+          appUpdates={appUpdates}
           onClose={() => setSettingsOpen(false)}
           onSaved={refreshSettings}
           onConfirm={confirm}

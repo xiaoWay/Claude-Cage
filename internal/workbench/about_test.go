@@ -82,3 +82,32 @@ func TestAboutUpdateChannelPersistsLocallyEvenOnRemoteHost(t *testing.T) {
 		t.Fatalf("reload %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestAboutSourceUpdateRequiresAuthOriginAndBetaChannel(t *testing.T) {
+	s := testServer(t)
+	s.remote = newRemoteGateway(s.profile)
+	s.remote.setRemote(true)
+	t.Cleanup(s.remote.close)
+	localProfile := t.TempDir()
+	s.appUpdateConfigPath = filepath.Join(localProfile, "config.json")
+
+	if got := request(s, "GET", "/api/client/source-update", "", "", false).Code; got != 401 {
+		t.Fatalf("unauthenticated GET: %d", got)
+	}
+	if got := request(s, "POST", "/api/client/source-update", "https://untrusted.example", "{}", true).Code; got != 403 {
+		t.Fatalf("origin POST: %d", got)
+	}
+	w := request(s, "GET", "/api/client/source-update", "", "", true)
+	var st appupdate.SourceUpdateStatus
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &st) != nil || st.Phase != "idle" {
+		t.Fatalf("initial status %d %s", w.Code, w.Body.String())
+	}
+	// Starting source build before enabling Beta channel must fail with 400.
+	if got := request(s, "POST", "/api/client/source-update", s.origin, "{}", true).Code; got != 400 {
+		t.Fatalf("expected 400 without Beta channel, got %d", got)
+	}
+	// Applying before a build is ready must fail with 409.
+	if got := request(s, "POST", "/api/client/source-update/apply", s.origin, "{}", true).Code; got != 409 {
+		t.Fatalf("expected 409 before ready, got %d", got)
+	}
+}

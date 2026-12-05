@@ -12,3 +12,8 @@
 .about-result-status { color: var(--strong); }
 .about-result-detail { color: var(--muted); overflow-wrap: anywhere; }
 .about-result a { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); margin-top: 4px; }
+.about-source-upgrade { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+.about-upgrade-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
+.about-source-logs { margin-top: 6px; border: 1px solid var(--line); border-radius: var(--s-radius, 8px); padding: 8px 12px; background: var(--chrome); }
+.about-source-logs summary { cursor: pointer; color: var(--muted); font-size: 0.85rem; }
+.about-source-logs pre { margin: 8px 0 0; max-height: 220px; overflow: auto; font-size: 0.78rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--strong); }

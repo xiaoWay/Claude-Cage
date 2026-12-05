@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Lee-xeo/Claude-Cage/internal/appupdate"
 	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"github.com/Lee-xeo/Claude-Cage/internal/containerenv"
 	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
@@ -98,6 +99,7 @@ type Server struct {
 	mu                                               sync.Mutex
 	preferences                                      Preferences
 	jobs                                             jobManager
+	sourceUpdater                                    *appupdate.SourceUpdater
 	desktopAppOps                                    desktopAppOpManager
 	desktopAppOpRunner                               func(context.Context, desktopAppTarget, string) error
 	desktopOnboardingUntil                           time.Time
@@ -500,6 +502,10 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /api/client/about", s.appAbout)
 	mux.HandleFunc("GET /api/client/update-channel", s.appUpdateChannel)
 	mux.HandleFunc("POST /api/client/update-channel", s.appUpdateChannel)
+	mux.HandleFunc("GET /api/client/source-update", s.appSourceUpdate)
+	mux.HandleFunc("POST /api/client/source-update", s.appSourceUpdate)
+	mux.HandleFunc("POST /api/client/source-update/cancel", s.appSourceUpdateCancel)
+	mux.HandleFunc("POST /api/client/source-update/apply", s.appSourceUpdateApply)
 	mux.HandleFunc("GET /api/client/language", s.interfaceLanguage)
 	mux.HandleFunc("POST /api/client/language", s.interfaceLanguage)
 	mux.HandleFunc("GET /api/client/notifications", s.notificationPreferences)
@@ -663,7 +669,9 @@ func (s *Server) handler() http.Handler {
 		}
 		// Shell preferences and metadata belong to this computer, even while an
 		// SSH workload is selected. They use local session authentication.
-		if r.URL.Path == "/api/client/about" || r.URL.Path == "/api/client/update-channel" || r.URL.Path == "/api/client/language" || r.URL.Path == "/api/client/notifications" ||
+		if r.URL.Path == "/api/client/about" || r.URL.Path == "/api/client/update-channel" ||
+			r.URL.Path == "/api/client/source-update" || strings.HasPrefix(r.URL.Path, "/api/client/source-update/") ||
+			r.URL.Path == "/api/client/language" || r.URL.Path == "/api/client/notifications" ||
 			r.URL.Path == "/api/client/approvals/events" || strings.HasPrefix(r.URL.Path, "/api/client/approvals/") {
 			mux.ServeHTTP(w, r)
 			return
