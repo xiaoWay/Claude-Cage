@@ -75,6 +75,17 @@ func (u *SourceUpdater) Status() SourceUpdateStatus {
 	return cp
 }
 
+func (u *SourceUpdater) Active() bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	switch u.status.Phase {
+	case "checking", "syncing", "building", "applying":
+		return true
+	default:
+		return false
+	}
+}
+
 func (u *SourceUpdater) setStatus(fn func(*SourceUpdateStatus)) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -99,9 +110,13 @@ func (u *SourceUpdater) appendLog(line string) {
 func (u *SourceUpdater) Cancel() SourceUpdateStatus {
 	u.mu.Lock()
 	cancel := u.cancel
+	stage := u.stageDir
 	active := u.status.Phase == "checking" || u.status.Phase == "syncing" || u.status.Phase == "building"
-	if active {
+	if active || u.status.Phase == "ready" {
+		u.stageDir = ""
 		u.status.Phase = "cancelled"
+		u.status.ArtifactPath = ""
+		u.status.InstallCommand = ""
 		u.status.Message = "已取消源码同步与打包。"
 		u.status.Error = ""
 		u.status.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
@@ -109,6 +124,9 @@ func (u *SourceUpdater) Cancel() SourceUpdateStatus {
 	u.mu.Unlock()
 	if cancel != nil {
 		cancel()
+	}
+	if stage != "" {
+		_ = os.RemoveAll(stage)
 	}
 	return u.Status()
 }
@@ -581,7 +599,12 @@ STAGE_PARENT="$(dirname "$CANDIDATE")"
 CACHE_ROOT="$(dirname "$STAGE_PARENT")"
 STAGE="${STAGE_PARENT}/Cage-swap.app"
 
-osascript -e "tell application \"$TARGET\" to quit" >/dev/null 2>&1 || true
+if ! osascript -e "tell application \"$TARGET\" to quit" >/dev/null 2>&1; then
+  MAIN_PIDS="$(/usr/sbin/lsof -n -P -a -d txt -t -- "$TARGET/Contents/MacOS/Cage" 2>/dev/null || true)"
+  if [[ -n "$MAIN_PIDS" ]]; then
+    kill -TERM $MAIN_PIDS >/dev/null 2>&1 || true
+  fi
+fi
 for _ in $(seq 1 90); do
   if ! /usr/sbin/lsof -n -P -a -d txt -t -- "$TARGET/Contents/MacOS/Cage" "$TARGET/Contents/Resources/cage" >/dev/null 2>&1; then
     break

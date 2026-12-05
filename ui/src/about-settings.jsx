@@ -136,7 +136,7 @@ export function AboutSettings({ appUpdates = null }) {
     return () => { active = false; clearInterval(timer); };
   }, [rollbackRunning]);
   const loadRollbackTargets = async () => {
-    if (rollbackLoading) return;
+    if (rollbackLoading || channel !== "beta") return;
     setRollbackLoading(true);
     setError("");
     try {
@@ -149,7 +149,7 @@ export function AboutSettings({ appUpdates = null }) {
     }
   };
   const startRollback = async (payload) => {
-    if (rollbackRunning || rollbackActionBusy) return;
+    if (rollbackRunning || sourceRunning || rollbackActionBusy || channel !== "beta") return;
     setRollbackActionBusy(true);
     setError("");
     try {
@@ -187,7 +187,7 @@ export function AboutSettings({ appUpdates = null }) {
     }
   };
   const startSourceBuild = async () => {
-    if (sourceRunning || sourceActionBusy) return;
+    if (sourceRunning || rollbackRunning || sourceActionBusy) return;
     setSourceActionBusy(true);
     setError("");
     try {
@@ -235,6 +235,10 @@ export function AboutSettings({ appUpdates = null }) {
       const saved = await api("/client/update-channel", { channel: nextChannel });
       const effective = saved?.channel === "beta" ? "beta" : "stable";
       setChannel(effective);
+      if (effective !== "beta") {
+        setRollbackCatalog(null);
+        setRollbackStatus(prev => (activeRollbackPhases.has(prev?.phase) || prev?.phase === "ready") ? prev : { phase: "idle" });
+      }
       setChannelFeedback(
         effective === "beta"
           ? tr("已开启 Beta 内测通道，应用更新将包含 main 主分支预发行版本。")
@@ -270,6 +274,7 @@ export function AboutSettings({ appUpdates = null }) {
     result?.source?.status === "diverged" ||
     sourceUpdate?.phase !== "idle"
   );
+  const showRollbackSection = channel === "beta" || rollbackRunning || rollbackStatus?.phase === "ready";
   const appState = appUpdates?.state;
   const appUpdateBusy = activeAppUpdatePhases.has(appState?.phase);
   const canInstallPublished = Boolean(
@@ -329,11 +334,11 @@ export function AboutSettings({ appUpdates = null }) {
                 <ArrowDownToLine size={15} />
                 {sourceUpdate.inPlace ? tr("替换 Cage 程序并重启") : tr("安装独立 Beta 副本并打开")}
               </button>}
-              <button type="button" className="secondary-button" onClick={startSourceBuild} disabled={sourceActionBusy}>
+              <button type="button" className="secondary-button" onClick={startSourceBuild} disabled={sourceActionBusy || rollbackRunning}>
                 <Hammer size={15} />
                 {tr("重新拉取并打包")}
               </button>
-            </> : <button type="button" className="primary-button" onClick={startSourceBuild} disabled={sourceActionBusy}>
+            </> : <button type="button" className="primary-button" onClick={startSourceBuild} disabled={sourceActionBusy || rollbackRunning}>
               <Hammer size={15} />
               {tr("同步 main 源码并打包升级")}
             </button>}
@@ -356,11 +361,11 @@ export function AboutSettings({ appUpdates = null }) {
           </button>
         </div>}
       </CheckResult>
-      <section className="about-result about-rollback" aria-label={tr("版本回滚")}>
+      {showRollbackSection && <section className="about-result about-rollback" aria-label={tr("版本回滚")}>
         <h4>{tr("版本回滚")}</h4>
         <p className="footnote">{tr("支持回滚到上一个正式版及这之间的预发行版或主分支提交；仅替换 Cage 程序本体，不会修改用户配置文件、设置、插件与虚拟机数据。")}</p>
         <div className="about-upgrade-actions">
-          <button type="button" className="secondary-button" onClick={loadRollbackTargets} disabled={rollbackLoading || rollbackRunning}>
+          <button type="button" className="secondary-button" onClick={loadRollbackTargets} disabled={rollbackLoading || rollbackRunning || sourceRunning || channel !== "beta"}>
             {rollbackLoading ? <LoaderCircle size={15} className="spin" /> : <History size={15} />}
             {rollbackLoading ? tr("正在读取可回滚版本…") : tr("检查可回滚版本")}
           </button>
@@ -379,7 +384,7 @@ export function AboutSettings({ appUpdates = null }) {
             {rollbackCatalog.releases?.length > 0 && <div className="about-rollback-group">
               <p className="footnote">{tr("官方发行版（下载并验证签名包）")}</p>
               {channel === "beta" && rollbackCatalog.releases.some(item => !item.prerelease) && (
-                <label className="about-rollback-option">
+                <label className="about-rollback-option check-line">
                   <input
                     type="checkbox"
                     checked={rollbackSwitchStable}
@@ -402,7 +407,7 @@ export function AboutSettings({ appUpdates = null }) {
                     <button
                       type="button"
                       className="secondary-button"
-                      disabled={rollbackRunning || rollbackActionBusy}
+                      disabled={rollbackRunning || sourceRunning || rollbackActionBusy}
                       onClick={() => void startRollback({
                         kind: "release",
                         version: item.version,
@@ -421,14 +426,17 @@ export function AboutSettings({ appUpdates = null }) {
               <ul className="about-rollback-list">
                 {rollbackCatalog.commits.map(item => (
                   <li key={item.id} className="about-rollback-item">
-                    <div className="about-rollback-meta">
-                      <code title={item.commit}>{item.commit.slice(0, 12)}</code>
+                    <div className="about-rollback-commit-meta">
+                      <div className="about-rollback-commit-head">
+                        <code title={item.commit}>{item.commit.slice(0, 12)}</code>
+                        {item.publishedAt && <span className="footnote">{new Date(item.publishedAt).toLocaleDateString(activeInterfaceLanguage())}</span>}
+                      </div>
                       {item.title && <span className="about-rollback-title">{item.title}</span>}
                     </div>
                     <button
                       type="button"
                       className="secondary-button"
-                      disabled={rollbackRunning || rollbackActionBusy}
+                      disabled={rollbackRunning || sourceRunning || rollbackActionBusy}
                       onClick={() => void startRollback({ kind: "commit", commit: item.commit })}
                     >
                       <Hammer size={14} />
@@ -473,7 +481,7 @@ export function AboutSettings({ appUpdates = null }) {
             <pre>{rollbackStatus.logs.join("\n")}</pre>
           </details>}
         </div>}
-      </section>
+      </section>}
     </div>
   </section>;
 }

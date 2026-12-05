@@ -19,10 +19,13 @@
 .about-source-logs pre { margin: 8px 0 0; max-height: 220px; overflow: auto; font-size: 0.78rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--strong); }
 .about-rollback-catalog { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; }
 .about-rollback-group { display: flex; flex-direction: column; gap: 8px; }
-.about-rollback-option { display: inline-flex; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--muted); cursor: pointer; }
+.about-rollback-option { display: flex; align-items: center; gap: 8px; margin: 2px 0 4px; color: var(--muted); }
+.about-rollback-option input[type="checkbox"] { inline-size: 16px; block-size: 16px; margin: 0; flex: 0 0 auto; }
 .about-rollback-list { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .about-rollback-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--s-radius, 8px); background: var(--chrome); }
 .about-rollback-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; flex: 1 1 200px; }
+.about-rollback-commit-meta { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 260px; }
+.about-rollback-commit-head { display: flex; align-items: baseline; gap: 8px; }
 .about-rollback-tag { font-size: 0.78rem; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
 .about-rollback-title { font-size: 0.85rem; color: var(--strong); overflow-wrap: anywhere; }
 .about-rollback-commits .about-rollback-list { margin-top: 10px; max-height: 260px; overflow: auto; }

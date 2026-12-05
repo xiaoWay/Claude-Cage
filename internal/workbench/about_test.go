@@ -134,6 +134,16 @@ func TestAboutRollbackEndpointsRequireAuthOriginAndStayLocal(t *testing.T) {
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &st) != nil || st.Phase != "idle" {
 		t.Fatalf("initial rollback status %d %s", w.Code, w.Body.String())
 	}
+	// Rollback targets and start must require Beta channel enabled.
+	if got := request(s, "GET", "/api/client/rollback/targets", "", "", true).Code; got != 400 {
+		t.Fatalf("expected 400 for rollback targets without Beta channel, got %d", got)
+	}
+	if got := request(s, "POST", "/api/client/rollback", s.origin, `{"kind":"release","version":"0.2.5"}`, true).Code; got != 400 {
+		t.Fatalf("expected 400 for rollback start without Beta channel, got %d", got)
+	}
+	if err := appupdate.SaveChannel(localProfile, appupdate.ChannelBeta); err != nil {
+		t.Fatal(err)
+	}
 	if got := request(s, "POST", "/api/client/rollback", s.origin, `{"kind":"invalid"}`, true).Code; got != 400 {
 		t.Fatalf("expected 400 for invalid rollback kind, got %d", got)
 	}

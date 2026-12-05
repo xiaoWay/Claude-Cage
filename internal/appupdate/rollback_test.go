@@ -111,7 +111,18 @@ func TestListRollbackTargetsForBetaMainAndStableBuilds(t *testing.T) {
 
 func TestRollbackManagerValidationAndPlistChecks(t *testing.T) {
 	mgr := NewRollbackManager()
-	cfg := filepath.Join(t.TempDir(), "config.json")
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.json")
+	// Rollback must require Beta channel enabled first.
+	if cat := ListRollbackTargets(context.Background(), cfg); cat.Error == "" || !strings.Contains(cat.Error, "Beta") {
+		t.Fatalf("expected Beta channel guard for targets, got %+v", cat)
+	}
+	if _, err := mgr.Start(cfg, RollbackRequest{Kind: "release", Version: "0.2.5"}); err == nil || !strings.Contains(err.Error(), "Beta") {
+		t.Fatalf("expected Beta channel guard for start, got %v", err)
+	}
+	if err := SaveChannel(dir, ChannelBeta); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := mgr.Start(cfg, RollbackRequest{Kind: "bogus"}); err == nil {
 		t.Fatal("expected invalid kind error")
 	}

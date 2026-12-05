@@ -49,11 +49,14 @@ for (const platform of ["darwin", "windows", "linux"]) {
     await about.getByText("aaaaaaaaaaaa", { exact: true }).waitFor();
     const betaSwitch = about.getByRole("switch", { name: "Beta 内测更新", exact: true });
     assert.equal(await betaSwitch.isChecked(), false);
+    assert.equal(await about.getByRole("region", { name: "版本回滚", exact: true }).count(), 0);
     await betaSwitch.click();
     await about.getByText("已开启 Beta 内测通道，应用更新将包含 main 主分支预发行版本。", { exact: true }).waitFor();
     assert.equal(await betaSwitch.isChecked(), true);
+    await about.getByRole("region", { name: "版本回滚", exact: true }).waitFor();
     await betaSwitch.click();
     await about.getByText("已切换回正式版通道，仅接收正式发行版本。", { exact: true }).waitFor();
+    assert.equal(await about.getByRole("region", { name: "版本回滚", exact: true }).count(), 0);
     assert.deepEqual(channelWrites, ["beta", "stable"]);
     await about.getByText(/优先通过主机网络与系统代理/).waitFor();
     assert.equal(checks, 0, "opening About must not trigger an online check");

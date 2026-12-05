@@ -67,6 +67,10 @@ func (s *Server) sourceUpdateManager() *appupdate.SourceUpdater {
 func (s *Server) appSourceUpdate(w http.ResponseWriter, r *http.Request) {
 	mgr := s.sourceUpdateManager()
 	if r.Method == http.MethodPost {
+		if s.localRollbackManager().Active() {
+			http.Error(w, "已有版本回滚任务正在进行，请等待完成或取消后再执行源码升级。", http.StatusConflict)
+			return
+		}
 		status, err := mgr.Start(s.localUpdateConfigPath())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -101,12 +105,20 @@ func (s *Server) localRollbackManager() *appupdate.RollbackManager {
 }
 
 func (s *Server) appRollbackTargets(w http.ResponseWriter, r *http.Request) {
+	if appupdate.LoadChannel(s.localUpdateProfileDir()) != appupdate.ChannelBeta {
+		http.Error(w, "请先开启 Beta 内测更新通道，再使用版本回滚功能。", http.StatusBadRequest)
+		return
+	}
 	jsonReply(w, appupdate.ListRollbackTargets(r.Context(), s.localUpdateConfigPath()))
 }
 
 func (s *Server) appRollback(w http.ResponseWriter, r *http.Request) {
 	mgr := s.localRollbackManager()
 	if r.Method == http.MethodPost {
+		if s.sourceUpdateManager().Active() {
+			http.Error(w, "已有源码升级任务正在进行，请等待完成或取消后再执行回滚。", http.StatusConflict)
+			return
+		}
 		var req appupdate.RollbackRequest
 		if !readJSON(w, r, &req, 4096) {
 			return

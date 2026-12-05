@@ -24,10 +24,12 @@ import (
 )
 
 const (
-	rollbackOfficialAppleTeamID = "WBR2J2NFHN"
-	rollbackOfficialBundleID    = "io.github.lee-xeo.claude-cage"
-	rollbackMaxCommits          = 30
-	rollbackCacheDirName        = "rollback"
+	rollbackOfficialAppleTeamID     = "WBR2J2NFHN"
+	rollbackOfficialBundleID        = "io.github.lee-xeo.claude-cage"
+	rollbackOfficialWinPublisherKey = "4D26DB6B8D67E016770E2A8530A4BE81D8D82F5778ED9FC368119B6A3F795839"
+	rollbackMaxCommits              = 30
+	rollbackCacheDirName            = "rollback"
+	rollbackBetaRequiredMsg         = "请先开启 Beta 内测更新通道，再使用版本回滚功能。"
 )
 
 // RollbackOption represents one verified rollback target within the bounded
@@ -121,6 +123,17 @@ func (m *RollbackManager) Status() RollbackStatus {
 	return cp
 }
 
+func (m *RollbackManager) Active() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch m.status.Phase {
+	case "preparing", "downloading", "verifying", "building", "applying":
+		return true
+	default:
+		return false
+	}
+}
+
 func (m *RollbackManager) setStatus(fn func(*RollbackStatus)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -168,8 +181,17 @@ func (m *RollbackManager) Cancel() RollbackStatus {
 
 // ListRollbackTargets queries GitHub metadata (host network first, managed
 // proxy fallback) and computes the verified rollback targets bounded by the
-// previous stable release and the current build.
+// previous stable release and the current build. Requires Beta channel enabled.
 func ListRollbackTargets(ctx context.Context, configPath string) RollbackCatalog {
+	if LoadChannel(filepath.Dir(configPath)) != ChannelBeta {
+		b := version.CurrentBuild()
+		return RollbackCatalog{
+			CurrentVersion: b.Version,
+			CurrentCommit:  b.Commit,
+			CheckedAt:      time.Now().UTC().Format(time.RFC3339),
+			Error:          rollbackBetaRequiredMsg,
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, 75*time.Second)
 	defer cancel()
 	client := updateClient(configPath)
@@ -322,6 +344,9 @@ func firstCommitLine(msg string) string {
 // [previousStable, current] and asynchronously downloads/verifies (for signed
 // releases) or builds (for intermediate commits) the rollback artifact.
 func (m *RollbackManager) Start(configPath string, req RollbackRequest) (RollbackStatus, error) {
+	if LoadChannel(filepath.Dir(configPath)) != ChannelBeta {
+		return m.Status(), errors.New(rollbackBetaRequiredMsg)
+	}
 	req.Kind = strings.TrimSpace(req.Kind)
 	req.Version = strings.TrimSpace(strings.TrimPrefix(req.Version, "v"))
 	req.Commit = strings.ToLower(strings.TrimSpace(req.Commit))
@@ -528,6 +553,7 @@ func (m *RollbackManager) run(ctx context.Context, configPath string, req Rollba
 		s.Message = fmt.Sprintf("正在拉取提交 %s 源码…", matched.Commit[:12])
 	})
 	if err := syncRepoRef(ctx, repoDir, configPath, matched.Commit, env, m.runLogged, m.appendLog); err != nil {
+		cleanBuildIntermediates(repoDir)
 		cleanupStage()
 		m.fail(err)
 		return
@@ -660,6 +686,11 @@ func verifyDarwinReleaseRollbackBundle(ctx context.Context, candidateApp, expect
 	if err := exec.CommandContext(ctx, "/usr/bin/lipo", filepath.Join(candidateApp, "Contents", "MacOS", "Cage"), "-verify_arch", arch).Run(); err != nil {
 		return "", false, errors.New("回滚应用架构与当前 Mac 不匹配。")
 	}
+	for _, name := range []string{"cage", "mihomo", "CageUpdateInstaller"} {
+		if _, err := os.Stat(filepath.Join(candidateApp, "Contents", "Resources", name)); err != nil {
+			return "", false, errors.New("回滚应用缺少必要组件。")
+		}
+	}
 	if inPlace && !isDirWritable(filepath.Dir(target)) {
 		return "", false, fmt.Errorf("没有权限直接替换 %s，请将 Cage.app 移至可写应用目录后重试，或前往 GitHub 发布页手动安装。", target)
 	}
@@ -717,14 +748,28 @@ func verifyWindowsRollbackInstaller(ctx context.Context, exePath, expectedVersio
 		return errors.New("未找到 PowerShell，无法验证 Windows 回滚安装包签名。")
 	}
 	script := `$ErrorActionPreference = 'Stop'
-$p = $args[0]
-$want = $args[1]
+$p = $env:CAGE_VERIFY_PATH
+$want = $env:CAGE_VERIFY_VERSION
+$wantKey = $env:CAGE_VERIFY_PUBKEY
 $sig = Get-AuthenticodeSignature -FilePath $p
-if ($sig.Status -ne 'Valid') { throw "安装包 Authenticode 签名无效（$($sig.Status)）" }
+if ($sig.Status -ne 'Valid' -or -not $sig.SignerCertificate) { throw "安装包 Authenticode 签名无效（$($sig.Status)）" }
+$cert = $sig.SignerCertificate
+$spki = $cert.PublicKey.ExportSubjectPublicKeyInfo()
+$sha = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($spki)).Replace('-', '')
+$subj = $cert.Subject
+if ($sha -ne $wantKey -and -not ($subj -match 'O=LI SHI HAO' -and $subj -match 'C=CN')) {
+  throw "安装包发布者证书与 Cage 官方发布者不匹配"
+}
 $ver = (Get-Item -LiteralPath $p).VersionInfo
 if ($ver.ProductName -ne 'Cage' -or $ver.ProductVersion -ne $want) { throw "安装包产品或版本不匹配（期望 $want，实际 $($ver.ProductVersion)）" }
 `
-	out, err := exec.CommandContext(ctx, pwsh, "-NoProfile", "-NonInteractive", "-Command", script, exePath, expectedVersion).CombinedOutput()
+	cmd := exec.CommandContext(ctx, pwsh, "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd.Env = withEnvOverrides(os.Environ(), map[string]string{
+		"CAGE_VERIFY_PATH":    exePath,
+		"CAGE_VERIFY_VERSION": expectedVersion,
+		"CAGE_VERIFY_PUBKEY":  rollbackOfficialWinPublisherKey,
+	})
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("Windows 回滚安装包校验失败：%s", strings.TrimSpace(string(out)))
 	}
