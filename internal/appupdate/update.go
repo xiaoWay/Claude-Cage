@@ -28,6 +28,7 @@ import (
 	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"github.com/Lee-xeo/Claude-Cage/internal/version"
+	"golang.org/x/mod/semver"
 )
 
 const repository = catalog.Repository
@@ -232,7 +233,7 @@ func allowedURL(u *url.URL, redirect bool) bool {
 		}
 		if comparison, ok := strings.CutPrefix(path, "compare/"); ok {
 			base, head, found := strings.Cut(comparison, "...")
-			return found && validCommit(base) && validCommit(head)
+			return found && validCompareRef(base) && validCompareRef(head)
 		}
 		return false
 	case "github.com":
@@ -241,6 +242,13 @@ func allowedURL(u *url.URL, redirect bool) bool {
 		return redirect
 	}
 	return false
+}
+
+func validCompareRef(s string) bool {
+	if validCommit(s) {
+		return true
+	}
+	return strings.HasPrefix(s, "v") && semver.IsValid(s) && semver.Canonical(s) == s
 }
 
 // transientError marks failures that a later attempt can continue from.

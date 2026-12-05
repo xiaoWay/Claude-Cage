@@ -111,3 +111,33 @@ func TestAboutSourceUpdateRequiresAuthOriginAndBetaChannel(t *testing.T) {
 		t.Fatalf("expected 409 before ready, got %d", got)
 	}
 }
+
+func TestAboutRollbackEndpointsRequireAuthOriginAndStayLocal(t *testing.T) {
+	s := testServer(t)
+	s.remote = newRemoteGateway(s.profile)
+	s.remote.setRemote(true)
+	t.Cleanup(s.remote.close)
+	localProfile := t.TempDir()
+	s.appUpdateConfigPath = filepath.Join(localProfile, "config.json")
+
+	if got := request(s, "GET", "/api/client/rollback", "", "", false).Code; got != 401 {
+		t.Fatalf("unauthenticated GET rollback: %d", got)
+	}
+	if got := request(s, "GET", "/api/client/rollback/targets", "", "", false).Code; got != 401 {
+		t.Fatalf("unauthenticated GET rollback targets: %d", got)
+	}
+	if got := request(s, "POST", "/api/client/rollback", "https://untrusted.example", `{"kind":"release","version":"0.2.5"}`, true).Code; got != 403 {
+		t.Fatalf("origin POST rollback: %d", got)
+	}
+	w := request(s, "GET", "/api/client/rollback", "", "", true)
+	var st appupdate.RollbackStatus
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &st) != nil || st.Phase != "idle" {
+		t.Fatalf("initial rollback status %d %s", w.Code, w.Body.String())
+	}
+	if got := request(s, "POST", "/api/client/rollback", s.origin, `{"kind":"invalid"}`, true).Code; got != 400 {
+		t.Fatalf("expected 400 for invalid rollback kind, got %d", got)
+	}
+	if got := request(s, "POST", "/api/client/rollback/apply", s.origin, "{}", true).Code; got != 409 {
+		t.Fatalf("expected 409 for apply before ready, got %d", got)
+	}
+}

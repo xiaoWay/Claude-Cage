@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"sort"
 	"strings"
 
 	"golang.org/x/mod/semver"
@@ -34,16 +35,19 @@ type Asset struct {
 	State  string `json:"state"`
 }
 type Release struct {
-	Tag        string  `json:"tag_name"`
-	Draft      bool    `json:"draft"`
-	Prerelease bool    `json:"prerelease"`
-	Assets     []Asset `json:"assets"`
+	Tag             string  `json:"tag_name"`
+	Draft           bool    `json:"draft"`
+	Prerelease      bool    `json:"prerelease"`
+	PublishedAt     string  `json:"published_at,omitempty"`
+	TargetCommitish string  `json:"target_commitish,omitempty"`
+	Assets          []Asset `json:"assets"`
 }
 type Candidate struct {
-	Version    string `json:"version"`
-	Prerelease bool   `json:"prerelease,omitempty"`
-	Archive    Asset  `json:"archive"`
-	Checksums  Asset  `json:"checksums"`
+	Version     string `json:"version"`
+	Prerelease  bool   `json:"prerelease,omitempty"`
+	PublishedAt string `json:"publishedAt,omitempty"`
+	Archive     Asset  `json:"archive"`
+	Checksums   Asset  `json:"checksums"`
 }
 
 func archiveName(version, goos, goarch string) (string, error) {
@@ -68,6 +72,44 @@ func Select(releases []Release, current, goos, goarch string) (*Candidate, error
 	return SelectForChannel(releases, current, goos, goarch, ChannelStable)
 }
 
+func buildCandidate(r Release, goos, goarch string) (*Candidate, bool) {
+	if r.Draft || !strings.HasPrefix(r.Tag, "v") || !semver.IsValid(r.Tag) || semver.Canonical(r.Tag) != r.Tag {
+		return nil, false
+	}
+	v := strings.TrimPrefix(r.Tag, "v")
+	name, err := archiveName(v, goos, goarch)
+	if err != nil {
+		return nil, false
+	}
+	c := Candidate{
+		Version:     v,
+		Prerelease:  r.Prerelease || semver.Prerelease(r.Tag) != "",
+		PublishedAt: r.PublishedAt,
+	}
+	for _, a := range r.Assets {
+		if a.State != "uploaded" {
+			continue
+		}
+		if a.Name == name && a.Size > 0 && a.Size <= MaxArchive {
+			c.Archive = a
+		}
+		if a.Name == "SHA256SUMS" && a.Size > 0 && a.Size <= 64<<10 {
+			c.Checksums = a
+		}
+	}
+	if c.Archive.URL == "" {
+		return nil, false
+	}
+	base := "https://github.com/" + Repository + "/releases/download/" + r.Tag + "/"
+	if c.Archive.URL != base+name || (c.Checksums.URL != "" && c.Checksums.URL != base+"SHA256SUMS") {
+		return nil, false
+	}
+	if c.Archive.Digest == "" && c.Checksums.URL == "" {
+		return nil, false
+	}
+	return &c, true
+}
+
 func SelectForChannel(releases []Release, current, goos, goarch, channel string) (*Candidate, error) {
 	if _, err := archiveName(current, goos, goarch); err != nil {
 		return nil, err
@@ -86,36 +128,109 @@ func SelectForChannel(releases []Release, current, goos, goarch, channel string)
 		if !allowPrerelease && pre {
 			continue
 		}
-		v := strings.TrimPrefix(r.Tag, "v")
 		if best != nil && semver.Compare(r.Tag, "v"+best.Version) <= 0 {
 			continue
 		}
-		c := Candidate{Version: v, Prerelease: pre}
-		name, _ := archiveName(v, goos, goarch)
-		for _, a := range r.Assets {
-			if a.State != "uploaded" {
-				continue
-			}
-			if a.Name == name && a.Size > 0 && a.Size <= MaxArchive {
-				c.Archive = a
-			}
-			if a.Name == "SHA256SUMS" && a.Size > 0 && a.Size <= 64<<10 {
-				c.Checksums = a
-			}
-		}
-		if c.Archive.URL == "" {
+		c, ok := buildCandidate(r, goos, goarch)
+		if !ok {
 			continue
 		}
-		base := "https://github.com/" + Repository + "/releases/download/" + r.Tag + "/"
-		if c.Archive.URL != base+name || (c.Checksums.URL != "" && c.Checksums.URL != base+"SHA256SUMS") {
-			continue
-		}
-		if c.Archive.Digest == "" && c.Checksums.URL == "" {
-			continue
-		}
-		best = &c
+		best = c
 	}
 	return best, nil
+}
+
+// LatestStableRelease returns the highest published non-prerelease version tag
+// (without leading "v") at or below current (when includeCurrentStable or
+// current is a prerelease) or strictly below current (when running an exact
+// stable release).
+func LatestStableRelease(releases []Release, current string, includeCurrentStable bool) (string, bool) {
+	currentTag := "v" + current
+	if !semver.IsValid(currentTag) || semver.Canonical(currentTag) != currentTag {
+		return "", false
+	}
+	allowEqual := includeCurrentStable || semver.Prerelease(currentTag) != ""
+	best := ""
+	for _, r := range releases {
+		if r.Draft || r.Prerelease || !strings.HasPrefix(r.Tag, "v") || !semver.IsValid(r.Tag) || semver.Canonical(r.Tag) != r.Tag || semver.Prerelease(r.Tag) != "" {
+			continue
+		}
+		cmp := semver.Compare(r.Tag, currentTag)
+		if cmp > 0 || (cmp == 0 && !allowEqual) {
+			continue
+		}
+		if best == "" || semver.Compare(r.Tag, "v"+best) > 0 {
+			best = strings.TrimPrefix(r.Tag, "v")
+		}
+	}
+	return best, best != ""
+}
+
+// SelectRollbackCandidates returns verified release candidates within the
+// bounded rollback window [previousStable, current], ordered newest to oldest,
+// together with the anchor stable release at the bottom of the window.
+//
+// When current is a Beta/prerelease (e.g. 0.2.6-beta.2) or a source build ahead
+// of the latest stable tag (includeCurrentStable=true, e.g. 0.2.5 + main commits),
+// the floor is the latest stable release <= current (0.2.5) and all releases
+// between that floor and current are returned. When running an exact stable
+// release (includeCurrentStable=false, e.g. 0.2.5), the floor is the previous
+// stable release < current (0.2.4) and all releases in [0.2.4, 0.2.5) are returned.
+func SelectRollbackCandidates(releases []Release, current, goos, goarch string, includeCurrentStable bool) ([]Candidate, *Candidate, error) {
+	if _, err := archiveName(current, goos, goarch); err != nil {
+		return nil, nil, err
+	}
+	currentTag := "v" + current
+	if !semver.IsValid(currentTag) || semver.Canonical(currentTag) != currentTag {
+		return nil, nil, errors.New("当前应用版本无效，无法安全计算可回滚版本")
+	}
+	var valid []Candidate
+	seen := make(map[string]struct{})
+	for _, r := range releases {
+		c, ok := buildCandidate(r, goos, goarch)
+		if !ok {
+			continue
+		}
+		if _, dup := seen[c.Version]; dup {
+			continue
+		}
+		seen[c.Version] = struct{}{}
+		valid = append(valid, *c)
+	}
+	sort.Slice(valid, func(i, j int) bool {
+		return semver.Compare("v"+valid[i].Version, "v"+valid[j].Version) > 0
+	})
+	currentIsPre := semver.Prerelease(currentTag) != ""
+	allowFloorEqual := currentIsPre || includeCurrentStable
+	var floor *Candidate
+	for i := range valid {
+		if valid[i].Prerelease {
+			continue
+		}
+		cmp := semver.Compare("v"+valid[i].Version, currentTag)
+		if cmp < 0 || (cmp == 0 && allowFloorEqual) {
+			cp := valid[i]
+			floor = &cp
+			break
+		}
+	}
+	if floor == nil {
+		return nil, nil, nil
+	}
+	floorTag := "v" + floor.Version
+	var out []Candidate
+	for _, c := range valid {
+		tag := "v" + c.Version
+		if semver.Compare(tag, floorTag) < 0 {
+			continue
+		}
+		cmpCurrent := semver.Compare(tag, currentTag)
+		if cmpCurrent > 0 || (cmpCurrent == 0 && !includeCurrentStable) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out, floor, nil
 }
 
 func DigestValue(raw string) (string, error) {

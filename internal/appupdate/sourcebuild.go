@@ -254,24 +254,64 @@ func (u *SourceUpdater) fail(err error) {
 }
 
 func (u *SourceUpdater) syncMainRepo(ctx context.Context, repoDir, configPath string, baseEnv []string) error {
+	return syncRepoRef(ctx, repoDir, configPath, "main", baseEnv, u.runLogged, u.appendLog)
+}
+
+func syncRepoRef(
+	ctx context.Context,
+	repoDir, configPath, ref string,
+	baseEnv []string,
+	runLogged func(context.Context, string, []string, string, ...string) error,
+	appendLog func(string),
+) error {
 	runGit := func(env []string) error {
+		if ref == "main" {
+			if _, err := os.Stat(filepath.Join(repoDir, ".git")); err != nil {
+				_ = os.RemoveAll(repoDir)
+				if err := runLogged(ctx, filepath.Dir(repoDir), env, "git", "clone", "--depth", "1", "--branch", "main", "--single-branch", sourceRepoURL, repoDir); err != nil {
+					return err
+				}
+			} else {
+				if err := runLogged(ctx, repoDir, env, "git", "remote", "set-url", "origin", sourceRepoURL); err != nil {
+					return err
+				}
+				if err := runLogged(ctx, repoDir, env, "git", "fetch", "--depth", "1", "origin", "main"); err != nil {
+					return err
+				}
+				if err := runLogged(ctx, repoDir, env, "git", "reset", "--hard", "FETCH_HEAD"); err != nil {
+					return err
+				}
+			}
+			return runLogged(ctx, repoDir, env, "git", "clean", "-fd")
+		}
+		if !validCommit(ref) {
+			return errors.New("目标源码提交号无效。")
+		}
 		if _, err := os.Stat(filepath.Join(repoDir, ".git")); err != nil {
 			_ = os.RemoveAll(repoDir)
-			if err := u.runLogged(ctx, filepath.Dir(repoDir), env, "git", "clone", "--depth", "1", "--branch", "main", "--single-branch", sourceRepoURL, repoDir); err != nil {
+			if err := os.MkdirAll(repoDir, 0o700); err != nil {
+				return err
+			}
+			if err := runLogged(ctx, repoDir, env, "git", "init"); err != nil {
+				return err
+			}
+			if err := runLogged(ctx, repoDir, env, "git", "remote", "add", "origin", sourceRepoURL); err != nil {
 				return err
 			}
 		} else {
-			if err := u.runLogged(ctx, repoDir, env, "git", "remote", "set-url", "origin", sourceRepoURL); err != nil {
-				return err
-			}
-			if err := u.runLogged(ctx, repoDir, env, "git", "fetch", "--depth", "1", "origin", "main"); err != nil {
-				return err
-			}
-			if err := u.runLogged(ctx, repoDir, env, "git", "reset", "--hard", "FETCH_HEAD"); err != nil {
+			if err := runLogged(ctx, repoDir, env, "git", "remote", "set-url", "origin", sourceRepoURL); err != nil {
 				return err
 			}
 		}
-		return u.runLogged(ctx, repoDir, env, "git", "clean", "-fd")
+		if err := runLogged(ctx, repoDir, env, "git", "fetch", "--depth", "1", "origin", ref); err != nil {
+			if err2 := runLogged(ctx, repoDir, env, "git", "fetch", "origin", "main"); err2 != nil {
+				return err
+			}
+		}
+		if err := runLogged(ctx, repoDir, env, "git", "checkout", "--force", ref); err != nil {
+			return err
+		}
+		return runLogged(ctx, repoDir, env, "git", "clean", "-fd")
 	}
 
 	err := runGit(baseEnv)
@@ -279,7 +319,7 @@ func (u *SourceUpdater) syncMainRepo(ctx context.Context, repoDir, configPath st
 		return err
 	}
 	if proxyURL := runningManagedProxyURL(ctx, configPath); proxyURL != "" {
-		u.appendLog("主机直连拉取源码失败，正在尝试通过 Cage 所选代理重试…")
+		appendLog("主机直连拉取源码失败，正在尝试通过 Cage 所选代理重试…")
 		proxyEnv := withEnvOverrides(baseEnv, map[string]string{
 			"HTTP_PROXY":  proxyURL,
 			"HTTPS_PROXY": proxyURL,
@@ -462,21 +502,35 @@ func darwinAppBundleFromExecutable(exe string) string {
 	return ""
 }
 
-func isOfficialDarwinSignedBundle(bundle string) bool {
+func darwinBundleTeamID(bundle string) string {
 	out, err := exec.Command("codesign", "-dv", "--verbose=4", bundle).CombinedOutput()
 	if err != nil {
-		return false
+		return ""
 	}
-	for _, line := range strings.Split(string(out), "\n") {
+	return parseDarwinTeamID(string(out))
+}
+
+func parseDarwinTeamID(output string) string {
+	for _, line := range strings.Split(output, "\n") {
 		if strings.HasPrefix(line, "TeamIdentifier=") {
 			team := strings.TrimSpace(strings.TrimPrefix(line, "TeamIdentifier="))
-			return team != "" && team != "not set"
+			if team != "" && team != "not set" {
+				return team
+			}
 		}
 	}
-	return false
+	return ""
+}
+
+func isOfficialDarwinSignedBundle(bundle string) bool {
+	return darwinBundleTeamID(bundle) != ""
 }
 
 func applyDarwinSourceUpdate(artifactApp, targetApp string, inPlace bool) error {
+	return applyDarwinBundleSwap(artifactApp, targetApp, inPlace, "source-beta")
+}
+
+func applyDarwinBundleSwap(artifactApp, targetApp string, inPlace bool, cacheRootName string) error {
 	if !strings.HasSuffix(artifactApp, ".app") || !strings.HasSuffix(targetApp, ".app") {
 		return errors.New("macOS 应用路径无效。")
 	}
@@ -484,31 +538,31 @@ func applyDarwinSourceUpdate(artifactApp, targetApp string, inPlace bool) error 
 		return fmt.Errorf("无法创建应用目录：%w", err)
 	}
 	if !inPlace {
-		// Install side-by-side into ~/Applications/Cage Beta.app without touching official app or user data.
+		// Install side-by-side without touching official app or user data.
 		stage := targetApp + ".staging"
 		backup := targetApp + ".previous"
 		_ = os.RemoveAll(stage)
 		_ = os.RemoveAll(backup)
 		if out, err := exec.Command("ditto", artifactApp, stage).CombinedOutput(); err != nil {
-			return fmt.Errorf("复制 Beta 应用失败：%s", strings.TrimSpace(string(out)))
+			return fmt.Errorf("复制应用副本失败：%s", strings.TrimSpace(string(out)))
 		}
 		if _, err := os.Stat(targetApp); err == nil {
 			if err := os.Rename(targetApp, backup); err != nil {
 				_ = os.RemoveAll(stage)
-				return fmt.Errorf("备份旧版 Beta 副本失败：%w", err)
+				return fmt.Errorf("备份旧版副本失败：%w", err)
 			}
 		}
 		if err := os.Rename(stage, targetApp); err != nil {
 			if _, berr := os.Stat(backup); berr == nil {
 				_ = os.Rename(backup, targetApp)
 			}
-			return fmt.Errorf("安装 Beta 副本失败：%w", err)
+			return fmt.Errorf("安装应用副本失败：%w", err)
 		}
 		_ = os.RemoveAll(backup)
-		// Clean staging and source cache after side-by-side install succeeds.
-		sourceRoot := filepath.Dir(filepath.Dir(artifactApp))
-		if filepath.Base(sourceRoot) == "source-beta" {
-			_ = os.RemoveAll(sourceRoot)
+		// Clean staging and cache root after side-by-side install succeeds.
+		cacheRoot := filepath.Dir(filepath.Dir(artifactApp))
+		if cacheRootName != "" && filepath.Base(cacheRoot) == cacheRootName {
+			_ = os.RemoveAll(cacheRoot)
 		} else {
 			_ = os.RemoveAll(filepath.Dir(artifactApp))
 		}
@@ -516,14 +570,15 @@ func applyDarwinSourceUpdate(artifactApp, targetApp string, inPlace bool) error 
 		return nil
 	}
 
-	// Detached helper waits for the current unsigned source-built Cage.app to quit,
-	// swaps ONLY the .app bundle with rollback protection, cleans build caches, and reopens the new bundle.
+	// Detached helper waits for the current Cage.app to quit, swaps ONLY the .app
+	// bundle with rollback protection, cleans caches, and reopens the target bundle.
 	script := `set -euo pipefail
 TARGET="$1"
 CANDIDATE="$2"
+CACHE_ROOT_NAME="$3"
 BACKUP="${TARGET}.previous.$$"
 STAGE_PARENT="$(dirname "$CANDIDATE")"
-SOURCE_ROOT="$(dirname "$STAGE_PARENT")"
+CACHE_ROOT="$(dirname "$STAGE_PARENT")"
 STAGE="${STAGE_PARENT}/Cage-swap.app"
 
 osascript -e "tell application \"$TARGET\" to quit" >/dev/null 2>&1 || true
@@ -544,8 +599,8 @@ fi
 if mv "$STAGE" "$TARGET"; then
   if codesign --verify --deep --strict "$TARGET" >/dev/null 2>&1; then
     rm -rf "$BACKUP" "$STAGE_PARENT"
-    if [[ "$(basename "$SOURCE_ROOT")" == "source-beta" ]]; then
-      rm -rf "$SOURCE_ROOT"
+    if [[ -n "$CACHE_ROOT_NAME" && "$(basename "$CACHE_ROOT")" == "$CACHE_ROOT_NAME" ]]; then
+      rm -rf "$CACHE_ROOT"
     fi
     open -n "$TARGET"
     exit 0
@@ -558,7 +613,7 @@ if [[ -e "$BACKUP" ]]; then
 fi
 exit 1
 `
-	cmd := exec.Command("/bin/bash", "-c", script, "cage-source-apply", targetApp, artifactApp)
+	cmd := exec.Command("/bin/bash", "-c", script, "cage-bundle-apply", targetApp, artifactApp, cacheRootName)
 	detachCommand(cmd)
 	return cmd.Start()
 }

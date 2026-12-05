@@ -90,3 +90,47 @@ func (s *Server) appSourceUpdateApply(w http.ResponseWriter, r *http.Request) {
 	}
 	jsonReply(w, status)
 }
+
+func (s *Server) localRollbackManager() *appupdate.RollbackManager {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.rollbackManager == nil {
+		s.rollbackManager = appupdate.NewRollbackManager()
+	}
+	return s.rollbackManager
+}
+
+func (s *Server) appRollbackTargets(w http.ResponseWriter, r *http.Request) {
+	jsonReply(w, appupdate.ListRollbackTargets(r.Context(), s.localUpdateConfigPath()))
+}
+
+func (s *Server) appRollback(w http.ResponseWriter, r *http.Request) {
+	mgr := s.localRollbackManager()
+	if r.Method == http.MethodPost {
+		var req appupdate.RollbackRequest
+		if !readJSON(w, r, &req, 4096) {
+			return
+		}
+		status, err := mgr.Start(s.localUpdateConfigPath(), req)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		jsonReply(w, status)
+		return
+	}
+	jsonReply(w, mgr.Status())
+}
+
+func (s *Server) appRollbackCancel(w http.ResponseWriter, r *http.Request) {
+	jsonReply(w, s.localRollbackManager().Cancel())
+}
+
+func (s *Server) appRollbackApply(w http.ResponseWriter, r *http.Request) {
+	status, err := s.localRollbackManager().Apply()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	jsonReply(w, status)
+}

@@ -100,6 +100,7 @@ type Server struct {
 	preferences                                      Preferences
 	jobs                                             jobManager
 	sourceUpdater                                    *appupdate.SourceUpdater
+	rollbackManager                                  *appupdate.RollbackManager
 	desktopAppOps                                    desktopAppOpManager
 	desktopAppOpRunner                               func(context.Context, desktopAppTarget, string) error
 	desktopOnboardingUntil                           time.Time
@@ -506,6 +507,11 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /api/client/source-update", s.appSourceUpdate)
 	mux.HandleFunc("POST /api/client/source-update/cancel", s.appSourceUpdateCancel)
 	mux.HandleFunc("POST /api/client/source-update/apply", s.appSourceUpdateApply)
+	mux.HandleFunc("GET /api/client/rollback/targets", s.appRollbackTargets)
+	mux.HandleFunc("GET /api/client/rollback", s.appRollback)
+	mux.HandleFunc("POST /api/client/rollback", s.appRollback)
+	mux.HandleFunc("POST /api/client/rollback/cancel", s.appRollbackCancel)
+	mux.HandleFunc("POST /api/client/rollback/apply", s.appRollbackApply)
 	mux.HandleFunc("GET /api/client/language", s.interfaceLanguage)
 	mux.HandleFunc("POST /api/client/language", s.interfaceLanguage)
 	mux.HandleFunc("GET /api/client/notifications", s.notificationPreferences)
@@ -671,6 +677,7 @@ func (s *Server) handler() http.Handler {
 		// SSH workload is selected. They use local session authentication.
 		if r.URL.Path == "/api/client/about" || r.URL.Path == "/api/client/update-channel" ||
 			r.URL.Path == "/api/client/source-update" || strings.HasPrefix(r.URL.Path, "/api/client/source-update/") ||
+			r.URL.Path == "/api/client/rollback" || strings.HasPrefix(r.URL.Path, "/api/client/rollback/") ||
 			r.URL.Path == "/api/client/language" || r.URL.Path == "/api/client/notifications" ||
 			r.URL.Path == "/api/client/approvals/events" || strings.HasPrefix(r.URL.Path, "/api/client/approvals/") {
 			mux.ServeHTTP(w, r)

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowDownToLine, ExternalLink, Hammer, LoaderCircle, RefreshCw, X } from "lucide-react";
+import { ArrowDownToLine, ExternalLink, Hammer, History, LoaderCircle, RefreshCw, RotateCcw, X } from "lucide-react";
 import { api, native, nativeAvailable } from "./api";
 import "./about-settings.css";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
@@ -7,6 +7,7 @@ import { localizeBackendMessage } from "./backend-message.mjs";
 
 const repository = "https://github.com/Lee-xeo/Claude-Cage";
 const activeSourcePhases = new Set(["checking", "syncing", "building", "applying"]);
+const activeRollbackPhases = new Set(["preparing", "downloading", "verifying", "building", "applying"]);
 const activeAppUpdatePhases = new Set(["checking", "downloading", "downloaded", "verifying", "installing"]);
 const sourceMessages = {
   current: "已与主分支同步",
@@ -61,6 +62,11 @@ export function AboutSettings({ appUpdates = null }) {
   const [channelFeedback, setChannelFeedback] = useState("");
   const [sourceUpdate, setSourceUpdate] = useState({ phase: "idle" });
   const [sourceActionBusy, setSourceActionBusy] = useState(false);
+  const [rollbackCatalog, setRollbackCatalog] = useState(null);
+  const [rollbackLoading, setRollbackLoading] = useState(false);
+  const [rollbackStatus, setRollbackStatus] = useState({ phase: "idle" });
+  const [rollbackActionBusy, setRollbackActionBusy] = useState(false);
+  const [rollbackSwitchStable, setRollbackSwitchStable] = useState(true);
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -69,6 +75,7 @@ export function AboutSettings({ appUpdates = null }) {
   const retryAt = Math.max(Date.parse(result?.source?.retryAt || "") || 0, Date.parse(result?.release?.retryAt || "") || 0);
   const coolingDown = retryAt > clock;
   const sourceRunning = activeSourcePhases.has(sourceUpdate?.phase);
+  const rollbackRunning = activeRollbackPhases.has(rollbackStatus?.phase);
   useEffect(() => {
     if (!coolingDown) return;
     const timer = setTimeout(() => setClock(Date.now()), Math.min(60000, retryAt - Date.now()));
@@ -81,7 +88,8 @@ export function AboutSettings({ appUpdates = null }) {
       api("/client/about", undefined, undefined, {}, { signal: controller.signal }),
       api("/client/update-channel", undefined, undefined, {}, { signal: controller.signal }),
       api("/client/source-update", undefined, undefined, {}, { signal: controller.signal }),
-    ]).then(([aboutResult, channelResult, sourceResult]) => {
+      api("/client/rollback", undefined, undefined, {}, { signal: controller.signal }),
+    ]).then(([aboutResult, channelResult, sourceResult, rollbackResult]) => {
       if (controller.signal.aborted) return;
       if (aboutResult.status === "fulfilled") {
         setBuild(aboutResult.value);
@@ -93,6 +101,9 @@ export function AboutSettings({ appUpdates = null }) {
       }
       if (sourceResult.status === "fulfilled" && sourceResult.value?.phase) {
         setSourceUpdate(sourceResult.value);
+      }
+      if (rollbackResult.status === "fulfilled" && rollbackResult.value?.phase) {
+        setRollbackStatus(rollbackResult.value);
       }
       setLoading(false);
     });
@@ -111,6 +122,70 @@ export function AboutSettings({ appUpdates = null }) {
     }, 1500);
     return () => { active = false; clearInterval(timer); };
   }, [sourceRunning]);
+  useEffect(() => {
+    if (!rollbackRunning) return;
+    let active = true;
+    const timer = setInterval(async () => {
+      try {
+        const next = await api("/client/rollback");
+        if (active && next?.phase) setRollbackStatus(next);
+      } catch {
+        // Transient disconnect while applying or restarting is expected.
+      }
+    }, 1200);
+    return () => { active = false; clearInterval(timer); };
+  }, [rollbackRunning]);
+  const loadRollbackTargets = async () => {
+    if (rollbackLoading) return;
+    setRollbackLoading(true);
+    setError("");
+    try {
+      const next = await api("/client/rollback/targets");
+      setRollbackCatalog(next);
+    } catch (e) {
+      setError(e.message || tr("读取可回滚版本失败，请重试。"));
+    } finally {
+      setRollbackLoading(false);
+    }
+  };
+  const startRollback = async (payload) => {
+    if (rollbackRunning || rollbackActionBusy) return;
+    setRollbackActionBusy(true);
+    setError("");
+    try {
+      const next = await api("/client/rollback", payload);
+      if (next?.phase) setRollbackStatus(next);
+    } catch (e) {
+      setError(e.message || tr("启动版本回滚失败，请重试。"));
+    } finally {
+      setRollbackActionBusy(false);
+    }
+  };
+  const cancelRollback = async () => {
+    if (rollbackActionBusy) return;
+    setRollbackActionBusy(true);
+    try {
+      const next = await api("/client/rollback/cancel", {});
+      if (next?.phase) setRollbackStatus(next);
+    } catch (e) {
+      setError(e.message || tr("取消版本回滚失败，请重试。"));
+    } finally {
+      setRollbackActionBusy(false);
+    }
+  };
+  const applyRollback = async () => {
+    if (rollbackActionBusy || rollbackStatus?.phase !== "ready") return;
+    setRollbackActionBusy(true);
+    setError("");
+    try {
+      const next = await api("/client/rollback/apply", {});
+      if (next?.phase) setRollbackStatus(next);
+    } catch (e) {
+      setError(e.message || tr("应用版本回滚失败，请重试。"));
+    } finally {
+      setRollbackActionBusy(false);
+    }
+  };
   const startSourceBuild = async () => {
     if (sourceRunning || sourceActionBusy) return;
     setSourceActionBusy(true);
@@ -281,6 +356,124 @@ export function AboutSettings({ appUpdates = null }) {
           </button>
         </div>}
       </CheckResult>
+      <section className="about-result about-rollback" aria-label={tr("版本回滚")}>
+        <h4>{tr("版本回滚")}</h4>
+        <p className="footnote">{tr("支持回滚到上一个正式版及这之间的预发行版或主分支提交；仅替换 Cage 程序本体，不会修改用户配置文件、设置、插件与虚拟机数据。")}</p>
+        <div className="about-upgrade-actions">
+          <button type="button" className="secondary-button" onClick={loadRollbackTargets} disabled={rollbackLoading || rollbackRunning}>
+            {rollbackLoading ? <LoaderCircle size={15} className="spin" /> : <History size={15} />}
+            {rollbackLoading ? tr("正在读取可回滚版本…") : tr("检查可回滚版本")}
+          </button>
+        </div>
+        {rollbackCatalog && <div className="about-rollback-catalog">
+          {rollbackCatalog.error ? (
+            <p className="error-message" role="alert">{localizeBackendMessage(rollbackCatalog.error, tr)}</p>
+          ) : (!rollbackCatalog.releases?.length && !rollbackCatalog.commits?.length) ? (
+            <p className="footnote">{tr("当前没有可回滚到上一个正式版或中间版本的可选目标。")}</p>
+          ) : <>
+            {rollbackCatalog.floorVersion && (
+              <p className="about-result-detail">
+                {tr("可回滚范围：上一个正式版")}{" "}<code>v{rollbackCatalog.floorVersion}</code>{" "}{tr("至当前版本")}
+              </p>
+            )}
+            {rollbackCatalog.releases?.length > 0 && <div className="about-rollback-group">
+              <p className="footnote">{tr("官方发行版（下载并验证签名包）")}</p>
+              {channel === "beta" && rollbackCatalog.releases.some(item => !item.prerelease) && (
+                <label className="about-rollback-option">
+                  <input
+                    type="checkbox"
+                    checked={rollbackSwitchStable}
+                    disabled={rollbackRunning}
+                    onChange={event => setRollbackSwitchStable(event.target.checked)}
+                  />
+                  <span>{tr("回滚到正式版后同时关闭 Beta 内测更新通道")}</span>
+                </label>
+              )}
+              <ul className="about-rollback-list">
+                {rollbackCatalog.releases.map(item => (
+                  <li key={item.id} className="about-rollback-item">
+                    <div className="about-rollback-meta">
+                      <strong>v{item.version}</strong>
+                      <span className="about-rollback-tag">
+                        {item.isFloor ? tr("上一个正式版") : item.prerelease ? tr("预发行版") : tr("正式版")}
+                      </span>
+                      {item.publishedAt && <span className="footnote">{new Date(item.publishedAt).toLocaleDateString(activeInterfaceLanguage())}</span>}
+                    </div>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={rollbackRunning || rollbackActionBusy}
+                      onClick={() => void startRollback({
+                        kind: "release",
+                        version: item.version,
+                        switchToStable: !item.prerelease && rollbackSwitchStable,
+                      })}
+                    >
+                      <RotateCcw size={14} />
+                      {tr("回滚到此版本")}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>}
+            {rollbackCatalog.commits?.length > 0 && <details className="about-source-logs about-rollback-commits">
+              <summary>{tr("查看之间的主分支提交")} ({rollbackCatalog.commits.length})</summary>
+              <ul className="about-rollback-list">
+                {rollbackCatalog.commits.map(item => (
+                  <li key={item.id} className="about-rollback-item">
+                    <div className="about-rollback-meta">
+                      <code title={item.commit}>{item.commit.slice(0, 12)}</code>
+                      {item.title && <span className="about-rollback-title">{item.title}</span>}
+                    </div>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={rollbackRunning || rollbackActionBusy}
+                      onClick={() => void startRollback({ kind: "commit", commit: item.commit })}
+                    >
+                      <Hammer size={14} />
+                      {tr("回滚到此提交")}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>}
+            {rollbackCatalog.sourceNotice && <p className="footnote">{rollbackCatalog.sourceNotice}</p>}
+          </>}
+        </div>}
+        {rollbackStatus?.phase && rollbackStatus.phase !== "idle" && <div className="about-source-upgrade">
+          <div className="about-upgrade-actions">
+            {rollbackRunning ? <>
+              <button type="button" className="secondary-button" disabled>
+                <LoaderCircle size={15} className="spin" />
+                {rollbackStatus.phase === "downloading" && rollbackStatus.totalBytes > 0
+                  ? `${tr("正在准备回滚…")} ${Math.min(100, Math.floor((rollbackStatus.receivedBytes || 0) / rollbackStatus.totalBytes * 100))}%`
+                  : tr("正在准备回滚…")}
+              </button>
+              {rollbackStatus.phase !== "applying" && <button type="button" className="secondary-button" onClick={cancelRollback} disabled={rollbackActionBusy}>
+                <X size={15} />
+                {tr("取消回滚")}
+              </button>}
+            </> : rollbackStatus.phase === "ready" ? <>
+              {rollbackStatus.platform !== "linux" && <button type="button" className="primary-button" onClick={applyRollback} disabled={rollbackActionBusy}>
+                <RotateCcw size={15} />
+                {rollbackStatus.inPlace ? tr("确认回滚并重启") : tr("安装独立回滚副本并打开")}
+              </button>}
+              <button type="button" className="secondary-button" onClick={cancelRollback} disabled={rollbackActionBusy}>
+                <X size={15} />
+                {tr("取消回滚")}
+              </button>
+            </> : null}
+          </div>
+          {rollbackStatus.message && <p className="footnote" role="status">{rollbackStatus.message}</p>}
+          {rollbackStatus.error && <p className="error-message" role="alert">{rollbackStatus.error}</p>}
+          {rollbackStatus.installCommand && <p className="about-result-detail"><code>{rollbackStatus.installCommand}</code></p>}
+          {rollbackStatus.logs?.length > 0 && <details className="about-source-logs">
+            <summary>{tr("查看回滚日志")}</summary>
+            <pre>{rollbackStatus.logs.join("\n")}</pre>
+          </details>}
+        </div>}
+      </section>
     </div>
   </section>;
 }

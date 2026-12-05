@@ -28,6 +28,10 @@ for (const platform of ["darwin", "windows", "linux"]) {
         }
         return route.fulfill({ json: { channel: updateChannel } });
       }
+      if (path === "/client/rollback") return route.fulfill({ json: { phase: "idle", platform } });
+      if (path === "/client/rollback/targets") {
+        return route.fulfill({ json: { currentVersion: "0.1.7", floorVersion: "0.1.6", releases: [{ kind: "release", id: "release:0.1.6", version: "0.1.6", isFloor: true }], commits: [] } });
+      }
       if (path !== "/client/about") return route.fulfill({ json: {} });
       if (route.request().method() === "GET") return route.fulfill({ json: build });
       checks++;

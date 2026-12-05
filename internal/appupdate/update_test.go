@@ -63,6 +63,57 @@ func TestBetaChannelSelectsPrereleasesFromStableAndGraduatesToStable(t *testing.
 	}
 }
 
+func TestSelectRollbackCandidatesBoundsWindowToPreviousStableAndIntermediate(t *testing.T) {
+	rs := []release{
+		fixtureRelease("0.2.3", false),
+		fixtureRelease("0.2.4", false),
+		fixtureRelease("0.2.5-rc.1", true),
+		fixtureRelease("0.2.5", false),
+		fixtureRelease("0.2.6-beta.1", true),
+		fixtureRelease("0.2.6-beta.2", true),
+		fixtureRelease("0.2.6-beta.3", true),
+	}
+
+	// 1. On Beta 0.2.6-beta.3 -> window is [0.2.5, 0.2.6-beta.3): beta.2, beta.1, 0.2.5 (excludes 0.2.4 and 0.2.3).
+	got, floor, err := catalog.SelectRollbackCandidates(rs, "0.2.6-beta.3", "darwin", "arm64", false)
+	if err != nil || floor == nil || floor.Version != "0.2.5" {
+		t.Fatalf("beta rollback floor = %#v, err = %v", floor, err)
+	}
+	wantBeta := []string{"0.2.6-beta.2", "0.2.6-beta.1", "0.2.5"}
+	if len(got) != len(wantBeta) {
+		t.Fatalf("beta rollback count = %d (%#v), want %v", len(got), got, wantBeta)
+	}
+	for i, w := range wantBeta {
+		if got[i].Version != w {
+			t.Fatalf("beta rollback[%d] = %q, want %q", i, got[i].Version, w)
+		}
+	}
+
+	// 2. On main source build at 0.2.5 ahead of tag v0.2.5 (includeCurrentStable=true) -> floor is 0.2.5 itself.
+	got, floor, err = catalog.SelectRollbackCandidates(rs, "0.2.5", "darwin", "arm64", true)
+	if err != nil || floor == nil || floor.Version != "0.2.5" {
+		t.Fatalf("main-ahead rollback floor = %#v, err = %v", floor, err)
+	}
+	if len(got) != 1 || got[0].Version != "0.2.5" || got[0].Prerelease {
+		t.Fatalf("main-ahead rollback = %#v, want [0.2.5]", got)
+	}
+
+	// 3. On exact official stable 0.2.5 (includeCurrentStable=false) -> window is [0.2.4, 0.2.5): 0.2.5-rc.1, 0.2.4 (excludes 0.2.3).
+	got, floor, err = catalog.SelectRollbackCandidates(rs, "0.2.5", "darwin", "arm64", false)
+	if err != nil || floor == nil || floor.Version != "0.2.4" {
+		t.Fatalf("stable rollback floor = %#v, err = %v", floor, err)
+	}
+	wantStable := []string{"0.2.5-rc.1", "0.2.4"}
+	if len(got) != len(wantStable) {
+		t.Fatalf("stable rollback count = %d (%#v), want %v", len(got), got, wantStable)
+	}
+	for i, w := range wantStable {
+		if got[i].Version != w {
+			t.Fatalf("stable rollback[%d] = %q, want %q", i, got[i].Version, w)
+		}
+	}
+}
+
 func TestChannelPreferencePersistenceAndValidation(t *testing.T) {
 	dir := t.TempDir()
 	if got := LoadChannel(dir); got != ChannelStable {
