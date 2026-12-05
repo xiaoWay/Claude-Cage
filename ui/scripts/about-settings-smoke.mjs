@@ -50,7 +50,17 @@ for (const platform of ["darwin", "windows", "linux"]) {
     const betaSwitch = about.getByRole("switch", { name: "Beta 内测更新", exact: true });
     assert.equal(await betaSwitch.isChecked(), false);
     assert.equal(await about.getByRole("region", { name: "版本回滚", exact: true }).count(), 0);
+    // Clicking Beta switch opens the risk modal first; cancelling keeps stable channel.
     await betaSwitch.click();
+    const betaModal = page.getByRole("dialog", { name: "开启 Beta 内测更新前请确认风险", exact: true });
+    await betaModal.waitFor();
+    await betaModal.getByRole("button", { name: "取消", exact: true }).click();
+    assert.equal(await betaSwitch.isChecked(), false);
+    assert.deepEqual(channelWrites, []);
+    // Confirming risk enables Beta channel and unlocks rollback section.
+    await betaSwitch.click();
+    await betaModal.waitFor();
+    await betaModal.getByRole("button", { name: "确认风险并开启", exact: true }).click();
     await about.getByText("已开启 Beta 内测通道，应用更新将包含 main 主分支预发行版本。", { exact: true }).waitFor();
     assert.equal(await betaSwitch.isChecked(), true);
     await about.getByRole("region", { name: "版本回滚", exact: true }).waitFor();

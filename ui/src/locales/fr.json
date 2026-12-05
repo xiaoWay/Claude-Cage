@@ -3756,5 +3756,12 @@
   "确认回滚并重启": "Confirmer la restauration et redémarrer",
   "安装独立回滚副本并打开": "Installer une copie distincte et ouvrir",
   "查看回滚日志": "Afficher le journal de restauration",
-  "官方发行版（下载并验证签名包）": "Versions officielles (télécharger et vérifier le paquet signé)"
+  "官方发行版（下载并验证签名包）": "Versions officielles (télécharger et vérifier le paquet signé)",
+  "开启 Beta 内测更新前请确认风险": "Confirmer les risques avant d'activer Beta",
+  "开启后，Cage 将接入基于 GitHub main 主分支构建的内测预发行通道，并解锁源码手动打包升级与版本回滚功能。继续前请了解以下风险与注意事项：": "Une fois activé, Cage rejoint le canal de préversion basé sur la branche main de GitHub et débloque la compilation locale ainsi que la restauration de version. Veuillez prendre connaissance des risques suivants :",
+  "功能与稳定性风险：main 主分支包含尚未经过正式版完整回归验证的新特性与底层改动，可能出现崩溃、异常断连或界面兼容问题，不建议在关键生产任务中直接升级。": "Risques de stabilité : la branche main contient des changements récents non encore soumis à la validation complète d'une version stable, pouvant causer des plantages, déconnexions ou soucis d'interface. Déconseillé en production critique.",
+  "本机源码打包依赖：当尚无对应签名预发行包时，手动源码升级或回滚到中间提交需要本机安装构建工具链（如 Git、Go、Node.js 等），且 macOS 官方签名版会安装为独立副本以保护开发者签名。": "Outils de compilation locaux : en l'absence de paquet signé, la mise à jour depuis les sources ou le retour à une validation intermédiaire exige des outils locaux (Git, Go, Node.js, etc.) ; sur macOS, une version officielle signée installe une copie distincte pour préserver la signature.",
+  "配置与数据安全：内测升级与版本回滚仅替换 Cage 程序本体，不会修改 ~/.claude-cage 下的配置文件、账户、插件与虚拟机数据；但仍建议升级前保存正在进行的工作并备份重要项目。": "Sécurité des données : la mise à jour Beta et la restauration remplacent uniquement l'application Cage sans modifier les fichiers de configuration, comptes, plugins ni données de VM sous ~/.claude-cage ; sauvegardez néanmoins votre travail en cours.",
+  "随时退出与回滚：若遇到异常，可在「版本回滚」中一键回滚至上一个正式版或中间版本，或关闭开关切回正式版通道。": "Retour possible à tout moment : en cas d'anomalie, utilisez la restauration de version pour revenir à la version stable précédente ou désactivez l'option pour repasser sur le canal stable.",
+  "确认风险并开启": "Accepter les risques et activer"
 }

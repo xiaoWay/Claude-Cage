@@ -29,3 +29,7 @@
 .about-rollback-tag { font-size: 0.78rem; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
 .about-rollback-title { font-size: 0.85rem; color: var(--strong); overflow-wrap: anywhere; }
 .about-rollback-commits .about-rollback-list { margin-top: 10px; max-height: 260px; overflow: auto; }
+.about-beta-warning { display: flex; flex-direction: column; gap: 12px; }
+.about-beta-warning-lead { display: flex; align-items: flex-start; gap: 8px; margin: 0; color: var(--strong); line-height: 1.55; }
+.about-beta-warning-lead svg { flex: 0 0 auto; margin-top: 3px; color: var(--warn, var(--accent)); }
+.about-beta-risk-list { margin: 0; padding-left: 1.25em; display: flex; flex-direction: column; gap: 8px; color: var(--muted); font-size: 0.9rem; line-height: 1.55; }

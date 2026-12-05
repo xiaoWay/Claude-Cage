@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowDownToLine, ExternalLink, Hammer, History, LoaderCircle, RefreshCw, RotateCcw, X } from "lucide-react";
+import { AlertTriangle, ArrowDownToLine, ExternalLink, Hammer, History, LoaderCircle, RefreshCw, RotateCcw, X } from "lucide-react";
 import { api, native, nativeAvailable } from "./api";
+import { Modal } from "./modal";
 import "./about-settings.css";
 import { activeInterfaceLanguage, useTranslation } from "./interface-language.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
@@ -60,6 +61,7 @@ export function AboutSettings({ appUpdates = null }) {
   const [channel, setChannel] = useState("stable");
   const [channelSaving, setChannelSaving] = useState(false);
   const [channelFeedback, setChannelFeedback] = useState("");
+  const [betaConfirmOpen, setBetaConfirmOpen] = useState(false);
   const [sourceUpdate, setSourceUpdate] = useState({ phase: "idle" });
   const [sourceActionBusy, setSourceActionBusy] = useState(false);
   const [rollbackCatalog, setRollbackCatalog] = useState(null);
@@ -252,6 +254,17 @@ export function AboutSettings({ appUpdates = null }) {
       setChannelSaving(false);
     }
   };
+  const handleBetaSwitchChange = (enabled) => {
+    if (enabled) {
+      setBetaConfirmOpen(true);
+      return;
+    }
+    void toggleBetaChannel(false);
+  };
+  const confirmEnableBeta = () => {
+    setBetaConfirmOpen(false);
+    void toggleBetaChannel(true);
+  };
   const check = async () => {
     if (request.current || retryAt > Date.now()) return;
     const controller = new AbortController();
@@ -301,7 +314,7 @@ export function AboutSettings({ appUpdates = null }) {
           aria-label={tr("Beta 内测更新")}
           checked={channel === "beta"}
           disabled={loading || channelSaving}
-          onChange={event => void toggleBetaChannel(event.target.checked)}
+          onChange={event => handleBetaSwitchChange(event.target.checked)}
         />
       </label>
       {channelFeedback && <p className="footnote" role="status">{channelFeedback}</p>}
@@ -483,5 +496,26 @@ export function AboutSettings({ appUpdates = null }) {
         </div>}
       </section>}
     </div>
+    {betaConfirmOpen && <Modal
+      title={tr("开启 Beta 内测更新前请确认风险")}
+      onClose={() => setBetaConfirmOpen(false)}
+      footer={<>
+        <button type="button" onClick={() => setBetaConfirmOpen(false)}>{tr("取消")}</button>
+        <button type="button" className="primary" disabled={channelSaving} onClick={confirmEnableBeta}>{tr("确认风险并开启")}</button>
+      </>}
+    >
+      <div className="modal-body about-beta-warning">
+        <p className="about-beta-warning-lead">
+          <AlertTriangle size={17} aria-hidden="true" />
+          <span>{tr("开启后，Cage 将接入基于 GitHub main 主分支构建的内测预发行通道，并解锁源码手动打包升级与版本回滚功能。继续前请了解以下风险与注意事项：")}</span>
+        </p>
+        <ul className="about-beta-risk-list">
+          <li>{tr("功能与稳定性风险：main 主分支包含尚未经过正式版完整回归验证的新特性与底层改动，可能出现崩溃、异常断连或界面兼容问题，不建议在关键生产任务中直接升级。")}</li>
+          <li>{tr("本机源码打包依赖：当尚无对应签名预发行包时，手动源码升级或回滚到中间提交需要本机安装构建工具链（如 Git、Go、Node.js 等），且 macOS 官方签名版会安装为独立副本以保护开发者签名。")}</li>
+          <li>{tr("配置与数据安全：内测升级与版本回滚仅替换 Cage 程序本体，不会修改 ~/.claude-cage 下的配置文件、账户、插件与虚拟机数据；但仍建议升级前保存正在进行的工作并备份重要项目。")}</li>
+          <li>{tr("随时退出与回滚：若遇到异常，可在「版本回滚」中一键回滚至上一个正式版或中间版本，或关闭开关切回正式版通道。")}</li>
+        </ul>
+      </div>
+    </Modal>}
   </section>;
 }
