@@ -28,7 +28,7 @@ func TestDarwinBundleExtractionAndPlatformToolchains(t *testing.T) {
 	}
 	for _, goos := range []string{"darwin", "linux", "windows"} {
 		tools := requiredToolsForPlatform(goos)
-		if len(tools) < 4 {
+		if len(tools) < 7 {
 			t.Fatalf("%s missing required tools list: %v", goos, tools)
 		}
 	}

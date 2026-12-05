@@ -810,6 +810,9 @@ func (m *RollbackManager) buildCommitForCurrentPlatform(ctx context.Context, rep
 		return outApp, target, inPlace, "", nil
 
 	case "linux":
+		if runtime.GOARCH != "amd64" {
+			return "", "", false, "", fmt.Errorf("Linux 本机源码回滚打包当前仅支持 x86_64（amd64），当前架构为 %s。", runtime.GOARCH)
+		}
 		if err = m.runLogged(ctx, repoDir, baseEnv, "bash", "scripts/package-linux.sh"); err != nil {
 			return "", "", false, "", fmt.Errorf("Linux 回滚 .deb 打包失败：%w", err)
 		}
@@ -826,9 +829,12 @@ func (m *RollbackManager) buildCommitForCurrentPlatform(ctx context.Context, rep
 		return stagedDeb, "/usr/lib/claude-cage", false, cmd, nil
 
 	case "windows":
-		pwsh := findExecutableInEnv(baseEnv, "pwsh", "powershell")
+		if runtime.GOARCH != "amd64" {
+			return "", "", false, "", fmt.Errorf("Windows 本机源码回滚打包当前仅支持 x64（amd64），当前架构为 %s。", runtime.GOARCH)
+		}
+		pwsh := findExecutableInEnv(baseEnv, "pwsh")
 		if pwsh == "" {
-			return "", "", false, "", errors.New("未找到 PowerShell（pwsh / powershell）。")
+			return "", "", false, "", errors.New("未找到 PowerShell 7（pwsh）。scripts/package-windows.ps1 需要 PowerShell 7.0 或更高版本。")
 		}
 		if err = m.runLogged(ctx, repoDir, baseEnv, pwsh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/package-windows.ps1"); err != nil {
 			return "", "", false, "", fmt.Errorf("Windows 回滚安装包打包失败：%w", err)
@@ -888,18 +894,12 @@ func (m *RollbackManager) Apply() (RollbackStatus, error) {
 		return m.Status(), nil
 
 	case "windows":
-		args := []string{"/S", "/UPDATE"}
-		if st.InstallTarget != "" {
-			args = append(args, "/D="+st.InstallTarget)
-		}
-		cmd := exec.Command(st.ArtifactPath, args...)
-		detachCommand(cmd)
-		if err := cmd.Start(); err != nil {
+		if err := applyWindowsInstallerDetached(st.ArtifactPath, st.InstallTarget, rollbackCacheDirName); err != nil {
 			m.fail(fmt.Errorf("无法启动 Windows 回滚安装程序：%w", err))
 			return m.Status(), err
 		}
 		m.setStatus(func(s *RollbackStatus) {
-			s.Message = "已启动静默回滚安装程序，正在恢复 Cage 程序文件（用户配置与数据保持不变）…"
+			s.Message = "已启动静默回滚安装程序，将自动退出当前 Cage、恢复程序文件（保留用户配置与数据）并重新启动…"
 		})
 		return m.Status(), nil
 

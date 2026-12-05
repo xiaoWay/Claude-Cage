@@ -381,6 +381,9 @@ func (u *SourceUpdater) buildForCurrentPlatform(ctx context.Context, repoDir, st
 		return outApp, target, inPlace, "", nil
 
 	case "linux":
+		if runtime.GOARCH != "amd64" {
+			return "", "", false, "", fmt.Errorf("Linux 本机源码打包当前仅支持 x86_64（amd64），当前架构为 %s。", runtime.GOARCH)
+		}
 		if err = u.runLogged(ctx, repoDir, baseEnv, "bash", "scripts/package-linux.sh"); err != nil {
 			return "", "", false, "", fmt.Errorf("Linux .deb 打包失败：%w", err)
 		}
@@ -397,9 +400,12 @@ func (u *SourceUpdater) buildForCurrentPlatform(ctx context.Context, repoDir, st
 		return stagedDeb, "/usr/lib/claude-cage", false, cmd, nil
 
 	case "windows":
-		pwsh := findExecutableInEnv(baseEnv, "pwsh", "powershell")
+		if runtime.GOARCH != "amd64" {
+			return "", "", false, "", fmt.Errorf("Windows 本机源码打包当前仅支持 x64（amd64），当前架构为 %s。", runtime.GOARCH)
+		}
+		pwsh := findExecutableInEnv(baseEnv, "pwsh")
 		if pwsh == "" {
-			return "", "", false, "", errors.New("未找到 PowerShell（pwsh / powershell）。")
+			return "", "", false, "", errors.New("未找到 PowerShell 7（pwsh）。scripts/package-windows.ps1 需要 PowerShell 7.0 或更高版本。")
 		}
 		if err = u.runLogged(ctx, repoDir, baseEnv, pwsh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/package-windows.ps1"); err != nil {
 			return "", "", false, "", fmt.Errorf("Windows 安装包打包失败：%w", err)
@@ -415,11 +421,7 @@ func (u *SourceUpdater) buildForCurrentPlatform(ctx context.Context, repoDir, st
 		if err = moveFile(exe, stagedExe); err != nil {
 			return "", "", false, "", fmt.Errorf("暂存 Windows 安装程序失败：%w", err)
 		}
-		localApp := os.Getenv("LOCALAPPDATA")
-		if localApp == "" {
-			localApp = "$LOCALAPPDATA"
-		}
-		return stagedExe, filepath.Join(localApp, "Programs", "Cage"), true, "", nil
+		return stagedExe, resolveWindowsInstallTarget(), true, "", nil
 
 	default:
 		return "", "", false, "", fmt.Errorf("当前平台（%s）暂不支持本机源码自动打包。", runtime.GOOS)
@@ -459,14 +461,12 @@ func (u *SourceUpdater) Apply() (SourceUpdateStatus, error) {
 		return u.Status(), nil
 
 	case "windows":
-		cmd := exec.Command(st.ArtifactPath, "/S", "/UPDATE")
-		detachCommand(cmd)
-		if err := cmd.Start(); err != nil {
+		if err := applyWindowsInstallerDetached(st.ArtifactPath, st.InstallTarget, "source-beta"); err != nil {
 			u.fail(fmt.Errorf("无法启动 Windows 升级安装程序：%w", err))
 			return u.Status(), err
 		}
 		u.setStatus(func(s *SourceUpdateStatus) {
-			s.Message = "已启动静默升级程序，正在更新 Cage 程序文件（用户配置与数据保持不变）…"
+			s.Message = "已启动静默升级程序，将自动退出当前 Cage、替换程序文件（保留用户配置与数据）并重新启动…"
 		})
 		return u.Status(), nil
 
@@ -616,6 +616,7 @@ if /usr/sbin/lsof -n -P -a -d txt -t -- "$TARGET/Contents/MacOS/Cage" "$TARGET/C
 fi
 rm -rf "$STAGE" "$BACKUP"
 ditto "$CANDIDATE" "$STAGE"
+xattr -cr "$STAGE" >/dev/null 2>&1 || true
 if [[ -e "$TARGET" ]]; then
   mv "$TARGET" "$BACKUP"
 fi
@@ -637,6 +638,88 @@ fi
 exit 1
 `
 	cmd := exec.Command("/bin/bash", "-c", script, "cage-bundle-apply", targetApp, artifactApp, cacheRootName)
+	detachCommand(cmd)
+	return cmd.Start()
+}
+
+// applyWindowsInstallerDetached launches a detached PowerShell helper that
+// gracefully closes Cage processes inside targetDir, runs the NSIS installer
+// silently with /S /UPDATE (/D=targetDir) so CageData and %USERPROFILE%\.claude-cage
+// remain untouched, cleans up the staging/cache directory on success, and
+// relaunches Cage.exe.
+func applyWindowsInstallerDetached(installerExe, targetDir, cacheRootName string) error {
+	if installerExe == "" {
+		return errors.New("Windows 安装程序路径无效。")
+	}
+	env := enrichedBuildEnv(os.Environ())
+	shell := findExecutableInEnv(env, "powershell", "pwsh")
+	if shell == "" {
+		return errors.New("未找到 PowerShell，无法执行静默更新。")
+	}
+	script := `$ErrorActionPreference = 'SilentlyContinue'
+$installer = $env:CAGE_APPLY_INSTALLER
+$target = $env:CAGE_APPLY_TARGET
+$cacheName = $env:CAGE_APPLY_CACHE_ROOT_NAME
+$selfPid = [int]$env:CAGE_APPLY_SELF_PID
+Start-Sleep -Milliseconds 1200
+
+if ($target) {
+  $norm = [IO.Path]::GetFullPath($target).TrimEnd('\') + '\'
+  $procs = Get-CimInstance Win32_Process | Where-Object {
+    $_.ExecutablePath -and $_.ExecutablePath.StartsWith($norm, [StringComparison]::OrdinalIgnoreCase)
+  }
+  foreach ($p in $procs) {
+    try {
+      $gp = Get-Process -Id $p.ProcessId -ErrorAction Stop
+      if ($gp.MainWindowHandle -ne 0) { [void]$gp.CloseMainWindow() }
+    } catch {}
+  }
+  $deadline = (Get-Date).AddSeconds(20)
+  while ((Get-Date) -lt $deadline) {
+    $alive = @(Get-CimInstance Win32_Process | Where-Object {
+      $_.ExecutablePath -and $_.ExecutablePath.StartsWith($norm, [StringComparison]::OrdinalIgnoreCase)
+    })
+    if ($alive.Count -eq 0) { break }
+    Start-Sleep -Milliseconds 500
+  }
+  $remaining = @(Get-CimInstance Win32_Process | Where-Object {
+    $_.ExecutablePath -and $_.ExecutablePath.StartsWith($norm, [StringComparison]::OrdinalIgnoreCase)
+  })
+  foreach ($p in $remaining) {
+    try { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
+  }
+  Start-Sleep -Milliseconds 800
+}
+
+$argLine = '/S /UPDATE'
+if ($target) {
+  $cleanTarget = [IO.Path]::GetFullPath($target).TrimEnd('\')
+  $argLine = '/S /UPDATE /D=' + $cleanTarget
+}
+$proc = Start-Process -FilePath $installer -ArgumentList $argLine -WorkingDirectory (Split-Path -Parent $installer) -Wait -PassThru
+if ($proc -and $proc.ExitCode -eq 0) {
+  $stageDir = Split-Path -Parent $installer
+  $cacheRoot = Split-Path -Parent $stageDir
+  if ($cacheName -and (Split-Path -Leaf $cacheRoot) -eq $cacheName) {
+    Remove-Item -LiteralPath $cacheRoot -Recurse -Force -ErrorAction SilentlyContinue
+  } else {
+    Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  if ($target) {
+    $cageExe = Join-Path $target 'Cage.exe'
+    if (Test-Path -LiteralPath $cageExe) {
+      Start-Process -FilePath $cageExe -WorkingDirectory $target
+    }
+  }
+}
+`
+	cmd := exec.Command(shell, "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script)
+	cmd.Env = withEnvOverrides(env, map[string]string{
+		"CAGE_APPLY_INSTALLER":       installerExe,
+		"CAGE_APPLY_TARGET":          targetDir,
+		"CAGE_APPLY_CACHE_ROOT_NAME": cacheRootName,
+		"CAGE_APPLY_SELF_PID":        fmt.Sprintf("%d", os.Getpid()),
+	})
 	detachCommand(cmd)
 	return cmd.Start()
 }
@@ -737,6 +820,24 @@ func enrichedBuildEnv(base []string) []string {
 	home, _ := os.UserHomeDir()
 	var extras []string
 	if runtime.GOOS == "windows" {
+		programFiles := os.Getenv("ProgramFiles")
+		if programFiles == "" {
+			programFiles = `C:\Program Files`
+		}
+		programFilesX86 := os.Getenv("ProgramFiles(x86)")
+		if programFilesX86 == "" {
+			programFilesX86 = `C:\Program Files (x86)`
+		}
+		extras = append(extras,
+			filepath.Join(programFiles, "PowerShell", "7"),
+			filepath.Join(programFiles, "Git", "cmd"),
+			filepath.Join(programFiles, "Go", "bin"),
+			filepath.Join(programFiles, "nodejs"),
+			filepath.Join(programFiles, "dotnet"),
+			filepath.Join(programFiles, "7-Zip"),
+			filepath.Join(programFilesX86, "NSIS"),
+			filepath.Join(programFiles, "NSIS"),
+		)
 		if home != "" {
 			extras = append(extras, filepath.Join(home, "go", "bin"), filepath.Join(home, ".local", "bin"))
 		}
@@ -838,9 +939,9 @@ func requiredToolsForPlatform(goos string) [][]string {
 	case "darwin":
 		return [][]string{{"git"}, {"go"}, {"node"}, {"npm"}, {"uv"}, {"xcrun"}, {"iconutil"}}
 	case "linux":
-		return [][]string{{"git"}, {"go"}, {"node"}, {"npm"}, {"dpkg-deb"}}
+		return [][]string{{"git"}, {"go"}, {"node"}, {"npm"}, {"cc", "gcc"}, {"pkg-config"}, {"dpkg-deb"}, {"dpkg-shlibdeps"}}
 	case "windows":
-		return [][]string{{"git"}, {"go"}, {"node"}, {"npm"}, {"pwsh", "powershell"}, {"dotnet"}, {"makensis"}}
+		return [][]string{{"git"}, {"go"}, {"node"}, {"npm"}, {"pwsh"}, {"dotnet"}, {"makensis"}, {"7z", "7zz"}}
 	default:
 		return nil
 	}

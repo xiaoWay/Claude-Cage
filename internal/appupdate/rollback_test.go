@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/appupdate/catalog"
 	"github.com/Lee-xeo/Claude-Cage/internal/version"
 )
 
@@ -148,5 +149,52 @@ func TestRollbackManagerValidationAndPlistChecks(t *testing.T) {
 	}
 	if got := parseDarwinTeamID("TeamIdentifier=not set\n"); got != "" {
 		t.Fatalf("expected empty team for ad-hoc signature, got %q", got)
+	}
+}
+
+func TestSelectRollbackCandidatesCoversAllFourDesktopPlatforms(t *testing.T) {
+	makeMultiPlatformRelease := func(v string, pre bool) release {
+		base := "https://github.com/" + repository + "/releases/download/v" + v + "/"
+		digest := "sha256:" + strings.Repeat("a", 64)
+		names := []string{
+			"Cage-" + v + "-macos-arm64.dmg",
+			"Cage-" + v + "-macos-amd64.dmg",
+			"Cage-" + v + "-windows-amd64-setup.exe",
+			"Cage-" + v + "-linux-amd64.deb",
+		}
+		assets := make([]asset, 0, len(names))
+		for _, n := range names {
+			assets = append(assets, asset{Name: n, URL: base + n, Size: 1024, Digest: digest, State: "uploaded"})
+		}
+		return release{Tag: "v" + v, Prerelease: pre, Assets: assets}
+	}
+	rs := []release{
+		makeMultiPlatformRelease("0.2.4", false),
+		makeMultiPlatformRelease("0.2.5", false),
+		makeMultiPlatformRelease("0.2.6-beta.20261204.aaaaaaa", true),
+		makeMultiPlatformRelease("0.2.6-beta.20261205.bbbbbbb", true),
+	}
+	for _, tc := range []struct {
+		goos, goarch, wantSuffix string
+	}{
+		{"darwin", "arm64", "-macos-arm64.dmg"},
+		{"darwin", "amd64", "-macos-amd64.dmg"},
+		{"windows", "amd64", "-windows-amd64-setup.exe"},
+		{"linux", "amd64", "-linux-amd64.deb"},
+	} {
+		t.Run(tc.goos+"-"+tc.goarch, func(t *testing.T) {
+			got, floor, err := catalog.SelectRollbackCandidates(rs, "0.2.6-beta.20261205.bbbbbbb", tc.goos, tc.goarch, false)
+			if err != nil || floor == nil || floor.Version != "0.2.5" {
+				t.Fatalf("%s/%s floor = %#v, err = %v", tc.goos, tc.goarch, floor, err)
+			}
+			if len(got) != 2 || got[0].Version != "0.2.6-beta.20261204.aaaaaaa" || got[1].Version != "0.2.5" {
+				t.Fatalf("%s/%s candidates = %#v", tc.goos, tc.goarch, got)
+			}
+			for _, c := range got {
+				if !strings.HasSuffix(c.Archive.Name, tc.wantSuffix) {
+					t.Fatalf("%s/%s archive = %q, want suffix %q", tc.goos, tc.goarch, c.Archive.Name, tc.wantSuffix)
+				}
+			}
+		})
 	}
 }
