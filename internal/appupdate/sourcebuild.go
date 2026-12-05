@@ -205,7 +205,14 @@ func (u *SourceUpdater) run(ctx context.Context, configPath string) {
 	})
 
 	artifact, target, inPlace, installCmd, err := u.buildForCurrentPlatform(ctx, repoDir, stageDir, targetVer, env)
+	cleanBuildIntermediates(repoDir)
 	if err != nil {
+		_ = os.RemoveAll(stageDir)
+		u.mu.Lock()
+		if u.stageDir == stageDir {
+			u.stageDir = ""
+		}
+		u.mu.Unlock()
 		u.fail(err)
 		return
 	}
@@ -319,12 +326,17 @@ func (u *SourceUpdater) buildForCurrentPlatform(ctx context.Context, repoDir, st
 		if err = u.runLogged(ctx, repoDir, baseEnv, "bash", "scripts/package-linux.sh"); err != nil {
 			return "", "", false, "", fmt.Errorf("Linux .deb 打包失败：%w", err)
 		}
-		deb := filepath.Join(repoDir, "_output", "releases", targetVer, "linux", fmt.Sprintf("Cage-%s-linux-amd64.deb", targetVer))
+		debName := fmt.Sprintf("Cage-%s-linux-amd64.deb", targetVer)
+		deb := filepath.Join(repoDir, "_output", "releases", targetVer, "linux", debName)
 		if _, statErr := os.Stat(deb); statErr != nil {
 			return "", "", false, "", errors.New("未找到打包生成的 Linux .deb 安装包。")
 		}
-		cmd := fmt.Sprintf("sudo apt-get --no-remove install %q", deb)
-		return deb, "/usr/lib/claude-cage", false, cmd, nil
+		stagedDeb := filepath.Join(stageDir, debName)
+		if err = moveFile(deb, stagedDeb); err != nil {
+			return "", "", false, "", fmt.Errorf("暂存 Linux .deb 安装包失败：%w", err)
+		}
+		cmd := fmt.Sprintf("sudo apt-get --no-remove install %q", stagedDeb)
+		return stagedDeb, "/usr/lib/claude-cage", false, cmd, nil
 
 	case "windows":
 		pwsh := findExecutableInEnv(baseEnv, "pwsh", "powershell")
@@ -341,11 +353,15 @@ func (u *SourceUpdater) buildForCurrentPlatform(ctx context.Context, repoDir, st
 		}
 		sort.Strings(matches)
 		exe := matches[0]
+		stagedExe := filepath.Join(stageDir, filepath.Base(exe))
+		if err = moveFile(exe, stagedExe); err != nil {
+			return "", "", false, "", fmt.Errorf("暂存 Windows 安装程序失败：%w", err)
+		}
 		localApp := os.Getenv("LOCALAPPDATA")
 		if localApp == "" {
 			localApp = "$LOCALAPPDATA"
 		}
-		return exe, filepath.Join(localApp, "Programs", "Cage"), true, "", nil
+		return stagedExe, filepath.Join(localApp, "Programs", "Cage"), true, "", nil
 
 	default:
 		return "", "", false, "", fmt.Errorf("当前平台（%s）暂不支持本机源码自动打包。", runtime.GOOS)
@@ -489,17 +505,26 @@ func applyDarwinSourceUpdate(artifactApp, targetApp string, inPlace bool) error 
 			return fmt.Errorf("安装 Beta 副本失败：%w", err)
 		}
 		_ = os.RemoveAll(backup)
+		// Clean staging and source cache after side-by-side install succeeds.
+		sourceRoot := filepath.Dir(filepath.Dir(artifactApp))
+		if filepath.Base(sourceRoot) == "source-beta" {
+			_ = os.RemoveAll(sourceRoot)
+		} else {
+			_ = os.RemoveAll(filepath.Dir(artifactApp))
+		}
 		_ = exec.Command("open", "-n", targetApp).Start()
 		return nil
 	}
 
 	// Detached helper waits for the current unsigned source-built Cage.app to quit,
-	// swaps ONLY the .app bundle with rollback protection, and reopens the new bundle.
+	// swaps ONLY the .app bundle with rollback protection, cleans build caches, and reopens the new bundle.
 	script := `set -euo pipefail
 TARGET="$1"
 CANDIDATE="$2"
 BACKUP="${TARGET}.previous.$$"
-STAGE="$(dirname "$CANDIDATE")/Cage-swap.app"
+STAGE_PARENT="$(dirname "$CANDIDATE")"
+SOURCE_ROOT="$(dirname "$STAGE_PARENT")"
+STAGE="${STAGE_PARENT}/Cage-swap.app"
 
 osascript -e "tell application \"$TARGET\" to quit" >/dev/null 2>&1 || true
 for _ in $(seq 1 90); do
@@ -518,7 +543,10 @@ if [[ -e "$TARGET" ]]; then
 fi
 if mv "$STAGE" "$TARGET"; then
   if codesign --verify --deep --strict "$TARGET" >/dev/null 2>&1; then
-    rm -rf "$BACKUP" "$(dirname "$CANDIDATE")"
+    rm -rf "$BACKUP" "$STAGE_PARENT"
+    if [[ "$(basename "$SOURCE_ROOT")" == "source-beta" ]]; then
+      rm -rf "$SOURCE_ROOT"
+    fi
     open -n "$TARGET"
     exit 0
   fi
@@ -533,6 +561,48 @@ exit 1
 	cmd := exec.Command("/bin/bash", "-c", script, "cage-source-apply", targetApp, artifactApp)
 	detachCommand(cmd)
 	return cmd.Start()
+}
+
+func cleanBuildIntermediates(repoDir string) {
+	if repoDir == "" {
+		return
+	}
+	for _, rel := range []string{
+		"_output",
+		filepath.Join("ui", "node_modules"),
+		filepath.Join("ui", ".generated"),
+		filepath.Join("internal", "workbench", "web"),
+		filepath.Join("internal", "limaembed", "assets"),
+		filepath.Join("internal", "tailnetassets", "assets"),
+	} {
+		_ = os.RemoveAll(filepath.Join(repoDir, rel))
+	}
+}
+
+func moveFile(src, dst string) error {
+	if err := os.Rename(src, dst); err == nil {
+		return nil
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		_ = os.Remove(dst)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(dst)
+		return err
+	}
+	_ = os.Remove(src)
+	return nil
 }
 
 func (u *SourceUpdater) runLogged(ctx context.Context, dir string, env []string, name string, args ...string) error {
