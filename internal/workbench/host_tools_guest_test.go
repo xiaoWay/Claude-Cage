@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -134,5 +135,37 @@ func TestGuestPluginFilesAreCopiedWhole(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		_ = left.Process.Kill()
 		t.Fatal("the program left from before kept running")
+	}
+}
+
+func TestRunGuestSSHWithRetryRetriesOnlyExit255(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell test runs on Unix")
+	}
+	oldBackoffs := guestPluginSSHRetryBackoffs
+	guestPluginSSHRetryBackoffs = []time.Duration{time.Millisecond, time.Millisecond}
+	defer func() { guestPluginSSHRetryBackoffs = oldBackoffs }()
+
+	// 1. Transient exit 255 twice, succeeds on 3rd attempt and receives full stdin each time.
+	calls := 0
+	out, err := runGuestSSHWithRetry(context.Background(), func(ctx context.Context) *exec.Cmd {
+		calls++
+		if calls < 3 {
+			return exec.CommandContext(ctx, "sh", "-c", "echo transient >&2; exit 255")
+		}
+		return exec.CommandContext(ctx, "sh", "-c", "cat")
+	}, []byte("payload-ok"), true)
+	if err != nil || string(out) != "payload-ok" || calls != 3 {
+		t.Fatalf("transient 255 retry: calls=%d out=%q err=%v", calls, out, err)
+	}
+
+	// 2. Non-255 error (e.g. exit 1 from tar/script) must NOT be retried.
+	calls = 0
+	_, err = runGuestSSHWithRetry(context.Background(), func(ctx context.Context) *exec.Cmd {
+		calls++
+		return exec.CommandContext(ctx, "sh", "-c", "echo script-fail >&2; exit 1")
+	}, []byte("payload"), true)
+	if err == nil || calls != 1 {
+		t.Fatalf("non-255 error must not retry: calls=%d err=%v", calls, err)
 	}
 }

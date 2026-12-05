@@ -371,6 +371,49 @@ func (s *Server) refreshGuestMarketCatalogAsync() {
 	}()
 }
 
+var guestPluginSSHRetryBackoffs = []time.Duration{
+	500 * time.Millisecond,
+	1500 * time.Millisecond,
+}
+
+func isTransientSSHExit255(err error) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == 255
+}
+
+// runGuestSSHWithRetry runs an idempotent guest SSH command (such as copying a
+// plugin archive or writing its settings) and retries transient OpenSSH
+// transport failures (exit status 255) with short backoff.
+func runGuestSSHWithRetry(ctx context.Context, build func(context.Context) *exec.Cmd, stdin []byte, combined bool) ([]byte, error) {
+	attempts := len(guestPluginSSHRetryBackoffs) + 1
+	var lastOut []byte
+	var lastErr error
+	for attempt := 0; attempt < attempts; attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(guestPluginSSHRetryBackoffs[attempt-1])
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return lastOut, lastErr
+			case <-timer.C:
+			}
+		}
+		cmd := build(ctx)
+		if stdin != nil {
+			cmd.Stdin = bytes.NewReader(stdin)
+		}
+		if combined {
+			lastOut, lastErr = cmd.CombinedOutput()
+		} else {
+			lastOut, lastErr = cmd.Output()
+		}
+		if lastErr == nil || ctx.Err() != nil || !isTransientSSHExit255(lastErr) {
+			return lastOut, lastErr
+		}
+	}
+	return lastOut, lastErr
+}
+
 // guestPluginCommand copies the plugin's files into the environment, unless
 // they are there already, and returns the command that runs its server
 // there, with its standard input and output carried over SSH.
@@ -397,20 +440,24 @@ func (s *Server) guestPluginCommand(ctx context.Context, manifest hostbridge.Man
 	folder := guestPluginRoot + "/" + guestPluginFolder(manifest.Name)
 	prepare, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	current, _ := s.sshCommand(prepare, "-T", s.sshTarget(), "--", "cat "+shellQuote(folder+"/.digest")+" 2>/dev/null").Output()
+	current, _ := runGuestSSHWithRetry(prepare, func(runCtx context.Context) *exec.Cmd {
+		return s.sshCommand(runCtx, "-T", s.sshTarget(), "--", "cat "+shellQuote(folder+"/.digest")+" 2>/dev/null")
+	}, nil, false)
 	if strings.TrimSpace(string(current)) != digest {
-		sync := s.sshCommand(prepare, "-T", s.sshTarget(), "--", "sh -c "+shellQuote(guestPluginSyncScript)+" sh "+shellQuote(folder)+" "+shellQuote(digest))
-		sync.Stdin = bytes.NewReader(archive)
-		if output, err := sync.CombinedOutput(); err != nil {
+		output, err := runGuestSSHWithRetry(prepare, func(runCtx context.Context) *exec.Cmd {
+			return s.link().sshReporting(runCtx, sshExecutable(), "-T", s.sshTarget(), "--", "sh -c "+shellQuote(guestPluginSyncScript)+" sh "+shellQuote(folder)+" "+shellQuote(digest))
+		}, archive, true)
+		if err != nil {
 			return nil, fmt.Errorf("copying the plugin: %w: %s", err, strings.TrimSpace(string(output)))
 		}
 	}
 	settings := "0"
 	if len(env) > 0 {
-		write := s.sshCommand(prepare, "-T", s.sshTarget(), "--", "sh -c "+shellQuote(guestPluginSettingsScript)+" sh "+shellQuote(folder))
-		// Values travel on standard input, never on a command line.
-		write.Stdin = strings.NewReader(guestPluginSettingsFile(env))
-		if output, err := write.CombinedOutput(); err != nil {
+		settingsData := []byte(guestPluginSettingsFile(env))
+		output, err := runGuestSSHWithRetry(prepare, func(runCtx context.Context) *exec.Cmd {
+			return s.link().sshReporting(runCtx, sshExecutable(), "-T", s.sshTarget(), "--", "sh -c "+shellQuote(guestPluginSettingsScript)+" sh "+shellQuote(folder))
+		}, settingsData, true)
+		if err != nil {
 			return nil, fmt.Errorf("writing the plugin's settings: %w: %s", err, strings.TrimSpace(string(output)))
 		}
 		settings = "1"

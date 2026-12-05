@@ -391,7 +391,12 @@ func TestTemplateRaisesSSHDMaxStartups(t *testing.T) {
 		}
 		b, err := io.ReadAll(f.Reader)
 		assert.NilError(t, err)
-		assert.Assert(t, strings.Contains(string(b), "MaxStartups 64:30:128"))
+		script := string(b)
+		assert.Assert(t, strings.Contains(script, "MaxStartups 64:30:128"))
+		assert.Assert(t, strings.Contains(script, "sshd-vsock.socket.d"))
+		assert.Assert(t, strings.Contains(script, "PollLimitIntervalSec=0"))
+		assert.Assert(t, strings.Contains(script, "PollLimitBurst=0"))
+		assert.Assert(t, strings.Contains(script, "MaxConnections=256"))
 		return
 	}
 	var paths []string
